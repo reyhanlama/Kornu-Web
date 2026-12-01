@@ -246,3 +246,57 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible 
   color:#725585;
   border-left-color:#b394c9;
 }
+
+/* Annotation categories stay reachable without moving the reading column. */
+.workspace-design .annotation-dock-wrap {
+  position:fixed; left:196px; right:316px; bottom:24px; z-index:26;
+  display:flex; justify-content:center; pointer-events:none;
+}
+.workspace-design .annotation-dock {
+  display:flex; align-items:center; gap:3px; padding:5px; border-radius:999px;
+  background:rgba(37,33,42,.94); border:1px solid #ffffff18; color:#e5dfe9;
+  box-shadow:0 7px 22px #251a3329,0 1px 3px #251a3326;
+  backdrop-filter:blur(12px); pointer-events:auto;
+}
+.workspace-design .annotation-dock button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px;
+  border:0; border-radius:999px; background:transparent; color:#c8bfce;
+  padding:7px 11px; font:500 12px/1 var(--sans); white-space:nowrap; cursor:pointer;
+}
+.workspace-design .annotation-dock button[aria-expanded=true] { color:#fff; background:#ffffff1c; }
+.workspace-design .annotation-dock .annotation-count {
+  min-width:12px; text-align:center; font-variant-numeric:tabular-nums;
+  color:#a99bb4; font-size:11px;
+}
+.workspace-design .annotation-dock button[aria-expanded=true] .annotation-count { color:#e2d4ed; }
+.workspace-design .annotation-dock button:focus-visible { outline:2px solid #cdb0e2; outline-offset:1px; }
+.workspace-design.view-reader .paper { padding-bottom:120px; }
+@media(hover:hover) and (pointer:fine) {
+  .workspace-design .annotation-dock button:hover { color:#fff; background:#ffffff12; }
+}
+@media(max-width:1100px) and (min-width:821px) {
+  .workspace-design .annotation-dock-wrap { left:64px; }
+}
+@media(max-width:820px) {
+  .workspace-design .annotation-dock-wrap { left:0; right:0; bottom:calc(76px + env(safe-area-inset-bottom)); }
+  .workspace-design .annotation-dock { padding:4px; gap:2px; }
+  .workspace-design .annotation-dock button { min-height:38px; padding:8px 9px; gap:6px; font-size:11px; }
+  .workspace-design .annotation-dock .lucide { width:14px; height:14px; }
+  .workspace-design .reader-aside:not(:has(.passage-note)) {
+    inset:auto 12px calc(137px + env(safe-area-inset-bottom)) 12px; width:auto; max-height:55dvh;
+    border:1px solid var(--line); border-radius:12px; box-shadow:0 8px 30px #392a471c;
+  }
+  .workspace-design .reader-aside:not(:has(.passage-note)) .aside-heading { position:sticky; top:0; background:#fcfbfd; z-index:1; }
+  .workspace-design.view-reader:has(.passage-note) .annotation-dock-wrap { visibility:hidden; }
+  .workspace-design.view-reader .paper { padding-bottom:140px; }
+}
+body:has(.annotation-dock) #toast { bottom:94px; }
+@media(max-width:820px) {
+  .workspace-design .annotation-dock button { min-height:44px; }
+  body:has(.annotation-dock) #toast { top:64px; bottom:auto; }
+}
+@media(max-width:360px) {
+  .workspace-design .annotation-dock button { padding-inline:7px; gap:4px; font-size:10.5px; }
+  .workspace-design .annotation-dock .lucide { width:13px; height:13px; }
+  .workspace-design .annotation-dock .annotation-count { min-width:10px; font-size:10px; }
+}

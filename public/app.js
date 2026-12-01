@@ -72,7 +72,8 @@ let view = location.hash.match(/^#\/(inbox|library|marks|reader)/)?.[1] || 'libr
 let readerID = location.hash.match(/^#\/reader\/([^/]+)/)?.[1] || null;
 let search = '';
 let filter = 'all';
-let showReaderMarks = !matchMedia('(max-width: 820px)').matches;
+let showReaderMarks = false;
+let annotationKind = null;
 let draftNoteID = null;
 let selection = null;
 let hoveredMark = null;
@@ -173,7 +174,7 @@ function shell(content, title) {
         <div class="breadcrumb">${icon(view === 'marks' ? 'mark' : view === 'inbox' ? 'tray' : 'book',15)}<span>${esc(name)}</span>
           ${item ? icon('chevron-right',14) + `<strong>${esc(item.title)}</strong>` : ''}</div>
         <div class="topbar-actions">
-          ${item ? `<a class="plain-button original-link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Original ${icon('external',14)}</a><button class="outline-button" data-action="toggle-marks" aria-expanded="${showReaderMarks}">${icon('panel-right',16)}<span>Notes</span></button>` : ''}
+          ${item ? `<a class="plain-button original-link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Original ${icon('external',14)}</a>` : ''}
           <div class="mobile-profile">${accountMenu()}</div>
         </div>
       </header>
@@ -348,6 +349,8 @@ function switchAccount(user) {
   if (!user && pendingClipURL) document.documentElement.dataset.kornuClipState = 'auth-required';
   view = 'library'; readerID = null;
   openNoteID = draftNoteID = null;
+  annotationKind = null;
+  showReaderMarks = false;
   location.hash = '#/library';
   render();
   preloadCovers();
@@ -544,19 +547,52 @@ function passageNote(mark) {
   </form>`;
 }
 
+const annotationKinds = [
+  {kind:'note', label:'Notes', symbol:'message-square-text'},
+  {kind:'highlight', label:'Highlights', symbol:'highlighter'},
+  {kind:'underline', label:'Underlines', symbol:'underline'}
+];
+
+function annotationDock(item) {
+  const marks = marksFor(item.id);
+  return `<div class="annotation-dock-wrap"><nav class="annotation-dock" aria-label="Reading annotations">
+    ${annotationKinds.map(({kind,label,symbol}) => {
+      const count = marks.filter(mark => mark.kind === kind).length;
+      const expanded = showReaderMarks && annotationKind === kind;
+      return `<button type="button" data-annotation-kind="${kind}" aria-expanded="${expanded}" aria-controls="reader-annotations" aria-label="${label}, ${count} in this reading">
+        ${icon(symbol,16)}<span>${label}</span><span class="annotation-count">${count}</span></button>`;
+    }).join('')}
+  </nav></div>`;
+}
+
+function openAnnotationCategory(kind) {
+  if (!annotationKinds.some(entry => entry.kind === kind)) return;
+  hideSelection();
+  const wasOpen = showReaderMarks && annotationKind === kind;
+  if (openNoteID) closePassageNote(false);
+  annotationKind = kind;
+  showReaderMarks = !wasOpen;
+  refreshReaderNotes();
+  positionMarkers();
+  $(`[data-annotation-kind="${kind}"]`)?.focus({preventScroll:true});
+}
+
 function readerNotes(item) {
   const marks = marksFor(item.id);
   const active = marks.find(mark => mark.id === openNoteID);
-  return `<aside class="reader-aside ${showReaderMarks || active ? '' : 'reader-aside-hidden'}" aria-label="Notes and marks">
-    <div class="aside-heading"><div><strong>Notes &amp; marks</strong><span>${marks.length}</span></div>
+  const category = annotationKinds.find(entry => entry.kind === annotationKind);
+  const visible = category ? marks.filter(mark => mark.kind === category.kind) : marks;
+  const label = category?.label || 'Notes & marks';
+  return `<aside id="reader-annotations" class="reader-aside ${showReaderMarks || active ? '' : 'reader-aside-hidden'}" aria-label="${esc(label)}">
+    <div class="aside-heading"><div><strong>${esc(label)}</strong><span>${visible.length}</span></div>
       <button class="aside-close" data-action="toggle-marks" aria-label="Close notes pane">${icon('panel-right-close',16)}</button></div>
-    <div class="aside-inner">${active ? passageNote(active) : marks.map(mark => `
+    <div class="aside-inner">${active ? passageNote(active) : visible.map(mark => `
       <button class="aside-mark" data-mark-ids="${esc(mark.id)}" ${mark.kind === 'note' ? 'data-edit-note' : 'data-jump'}="${esc(mark.id)}">
         <span class="aside-mark-type">${icon(mark.kind === 'note' ? 'message-square-text' : mark.kind === 'underline' ? 'underline' : 'highlighter',13)}${esc(markNames[mark.kind])}</span>
         <blockquote>${esc(mark.quote)}</blockquote>${mark.note ? `<p>${esc(mark.note)}</p>` : ''}
         <span class="aside-mark-action">${mark.kind === 'note' ? 'Edit note' : 'Go to passage'}${icon('external',12)}</span>
-      </button>`).join('') || '<p class="aside-empty">Select a passage to add a highlight, underline, or note.</p>'}
-      ${active ? '' : `<button class="article-note-button" data-action="article-note">${icon('notebook-pen',15)}<span>${store.articleNotes[item.id] ? esc(store.articleNotes[item.id]) : 'Add a thought about this reading'}</span></button>`}
+      </button>`).join('') || `<p class="aside-empty">${category ? 'No ' + category.label.toLowerCase() + ' yet. Select a passage and choose ' + markNames[category.kind] + ' to add one.' : 'Select a passage to add a highlight, underline, or note.'}</p>`}
+      ${active || (annotationKind && annotationKind !== 'note') ? '' : `<button class="article-note-button" data-action="article-note">${icon('notebook-pen',15)}<span>${store.articleNotes[item.id] ? esc(store.articleNotes[item.id]) : 'Add a thought about this reading'}</span></button>`}
     </div></aside>`;
 }
 
@@ -565,6 +601,8 @@ function refreshReaderNotes() {
   if (!item || view !== 'reader') return;
   const panel = $('.reader-aside');
   if (panel) panel.outerHTML = readerNotes(item);
+  const dock = $('.annotation-dock-wrap');
+  if (dock) dock.outerHTML = annotationDock(item);
   document.querySelectorAll('[data-action="toggle-marks"]').forEach(button => button.setAttribute('aria-expanded', String(showReaderMarks)));
   document.querySelectorAll('.text-segment[data-edit-note]').forEach(span => span.setAttribute('aria-expanded', String(span.dataset.editNote === openNoteID)));
   emphasizeMarks();
@@ -655,7 +693,7 @@ function readerView() {
       ${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><button data-retry="${esc(item.id)}">Retry capture</button></div>` : ''}
       <div class="article-body">${item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : item.paragraphs.map((text,index) => articleParagraph(item,text,index)).join('')}</div>
       <div class="article-end"><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check',15)}</button></div>
-    </article></div>${readerNotes(item)}</div>`, item.title);
+    </article></div>${readerNotes(item)}${annotationDock(item)}</div>`, item.title);
 }
 
 function positionMarkers() {
@@ -777,6 +815,7 @@ function openPassageNote(mark) {
   if (view !== 'reader' || mark.readingID !== readerID) { jumpTo(mark.id); return; }
   if (openNoteID && openNoteID !== mark.id) closePassageNote(false);
   openNoteID = mark.id;
+  annotationKind = 'note';
   showReaderMarks = true;
   refreshParagraph(mark.paragraphIndex);
   refreshReaderNotes();
@@ -1042,11 +1081,12 @@ document.addEventListener('focusin', emphasizeMarks);
 document.addEventListener('focusout', () => queueMicrotask(emphasizeMarks));
 
 document.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
+  const target = event.target.closest('[data-annotation-kind],[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
   if (!target) {
     if (event.target.classList.contains('modal-backdrop')) closeModal();
     return;
   }
+  if (target.dataset.annotationKind) { openAnnotationCategory(target.dataset.annotationKind); return; }
   if (target.dataset.route) { if (openNoteID) closePassageNote(false); hideSelection(); route(target.dataset.route); return; }
   if (target.dataset.open) { if (openNoteID) closePassageNote(false); hideSelection(); route('reader', target.dataset.open); return; }
   if (target.dataset.bookHref) { activeBookView?.goTo(target.dataset.bookHref); $('#book-toc').hidden = true; return; }
@@ -1110,7 +1150,11 @@ window.visualViewport?.addEventListener('scroll', positionMarkers);
 document.addEventListener('mouseup', () => setTimeout(inspectSelection, 0));
 document.addEventListener('touchend', () => setTimeout(inspectSelection, 180), { passive: true });
 document.addEventListener('keyup', (event) => {
-  if (event.key === 'Escape') { closeModal(); hideSelection(); if (openNoteID) closePassageNote(); return; }
+  if (event.key === 'Escape') { closeModal(); hideSelection(); if (openNoteID) closePassageNote(); else if (showReaderMarks) {
+      showReaderMarks = false;
+      refreshReaderNotes();
+      $(`[data-annotation-kind="${annotationKind}"]`)?.focus({preventScroll:true});
+    } return; }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Shift') setTimeout(inspectSelection, 0);
 });
 document.addEventListener('keydown', (event) => {
@@ -1145,6 +1189,8 @@ window.addEventListener('hashchange', () => {
   readerID = view === 'reader' ? parts[2] : null;
   selection = null; $('#selection-menu').hidden = true;
   openNoteID = null;
+  annotationKind = null;
+  showReaderMarks = false;
   window.scrollTo({ top: 0, behavior: 'instant' }); render(); importPendingClip();
 });
 

@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, getAllSnapshotEntries, getAllAssets } from './storage.js';
 import { cloud } from './cloud.js';
 import { inspectBook, openBook } from './book.js';
@@ -71,7 +72,8 @@ let view = location.hash.match(/^#\/(inbox|library|marks|reader)/)?.[1] || 'libr
 let readerID = location.hash.match(/^#\/reader\/([^/]+)/)?.[1] || null;
 let search = '';
 let filter = 'all';
-let showReaderMarks = false;
+let showReaderMarks = !matchMedia('(max-width: 820px)').matches;
+let draftNoteID = null;
 let selection = null;
 let openNoteID = null;
 let toastTimer;
@@ -100,15 +102,19 @@ const compactItem = (item) => {
   return metadata;
 };
 const compactStore = () => ({ ...store, readings: store.readings.map(compactItem) });
-const persistStore = () => { try { localStorage.setItem(activeStoreKey, JSON.stringify(compactStore())); } catch { notify('Browser storage is full. Export a backup from the menu.'); } };
+const persistStore = () => {
+  try { localStorage.setItem(activeStoreKey, JSON.stringify(compactStore())); return true; }
+  catch { notify('Browser storage is full. Export a backup from the menu.'); return false; }
+};
 const save = (readingID = null) => {
-  persistStore();
+  const stored = persistStore();
   if (account && readingID) {
     dirtyReadings.add(readingID);
     changeVersions.set(readingID, (changeVersions.get(readingID) || 0) + 1);
     persistPending();
     scheduleCloudSync();
   }
+  return stored;
 };
 const uid = () => crypto.randomUUID();
 const reading = () => store.readings.find((item) => item.id === readerID);
@@ -123,27 +129,8 @@ const notify = (message) => {
   const toast = $('#toast'); toast.textContent = message; toast.classList.add('visible');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('visible'), 3200);
 };
-const icon = (name, size = 18) => {
-  const paths = {
-    plus: '<path d="M12 5v14M5 12h14"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-    tray: '<path d="M3 4h18v15H3zM3 14h5l2 3h4l2-3h5"/>', book: '<path d="M4 4.5c3-1 6-.6 8 1.1 2-1.7 5-2.1 8-1.1V20c-3-1-6-.6-8 1-2-1.6-5-2-8-1zM12 5.6V21"/>',
-    mark: '<path d="M6 3h12v18l-6-4-6 4z"/>', arrow: '<path d="m5 12 14 0m-6-6 6 6-6 6"/>',
-    back: '<path d="m14 5-7 7 7 7"/>', external: '<path d="M13 4h7v7M20 4l-10 10M19 14v6H4V5h6"/>',
-    dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-    close: '<path d="M5 5l14 14M19 5 5 19"/>', check: '<path d="m4 12 5 5L20 6"/>',
-    quote: '<path d="M4 5h7v7H7l-2 5M14 5h7v7h-4l-2 5"/>',
-    download: '<path d="M12 3v13m-5-5 5 5 5-5M4 19h16"/>',
-    account: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3-7 8-7s8 3 8 7"/>'
-  };
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
-};
 
 function route(next, id) {
-  if (next === 'library' && matchMedia('(min-width: 1251px)').matches) {
-    const selected = visibleReadings().find((item) => item.id === readerID && item.status === 'ready')
-      || visibleReadings().find((item) => item.status === 'ready');
-    if (selected) { route('reader', selected.id); return; }
-  }
   const destination = next === 'reader' ? `#/reader/${id}` : `#/${next}`;
   if (location.hash === destination) render();
   else location.hash = destination;
@@ -167,17 +154,31 @@ function accountMenu() {
   return `<details class="topbar-more account-menu"><summary aria-label="${account ? 'Open profile menu' : 'More options'}">${trigger}</summary><div class="more-panel">${profile}<button data-action="backup">${icon('download', 17)} Export backup</button><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy at Kornu</a>${account ? `<div class="menu-divider"></div><button data-action="sign-out">Sign out</button>` : ''}</div></details>`;
 }
 
-function shell(content, title, kicker = '') {
-  const split = view === 'library' || view === 'reader';
-  const main = split ? `<div class="split-workspace"><aside class="split-library"><div class="split-library-head"><button class="top-brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button><nav class="split-nav" aria-label="Primary">${navItem('library', 'Library', 'book')}${navItem('marks', 'Marks & Notes', 'mark')}${navItem('inbox', 'Inbox', 'tray')}</nav>${accountMenu()}</div>${libraryPanel()}</aside><section class="split-reading">${content}</section></div>` : content;
-  return `<div class="app-shell view-${view}">
-    <header class="topbar"><button class="top-brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button>
-      <nav class="top-nav" aria-label="Primary">${navItem('library', 'Library', 'book')}${navItem('marks', 'Marks & Notes', 'mark')}${navItem('inbox', 'Inbox', 'tray')}</nav>
-      <div class="topbar-actions">${view === 'reader' ? '' : `<button class="primary-button" data-action="add" aria-label="Add a reading">${icon('plus', 17)}<span>Add a reading</span></button>`}
-        ${accountMenu()}
-      </div></header>
-    <div class="workspace"><main class="main-content">${main}</main></div>
-    <nav class="mobile-nav" aria-label="Primary mobile">${navItem('library', 'Library', 'book')}${navItem('inbox', 'Inbox', 'tray')}${navItem('marks', 'Marks', 'mark')}</nav>
+function shell(content, title) {
+  const item = view === 'reader' ? reading() : null;
+  const name = view === 'marks' ? 'Notebook' : view === 'reader' ? 'Reading' : title;
+  return `<div class="app-shell workspace-design view-${view}">
+    <aside class="sidebar">
+      <button class="brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button>
+      <nav class="sidebar-nav" aria-label="Primary">
+        ${navItem('library', 'Library', 'book')}${navItem('marks', 'Notebook', 'mark')}${navItem('inbox', 'Inbox', 'tray')}
+      </nav>
+      <button class="primary-button sidebar-add" data-action="add">${icon('plus',16)}<span>Add a link</span></button>
+      ${item ? `<div class="sidebar-current"><p>Current reading</p><button data-open="${esc(item.id)}">${icon('book',15)}<span>${esc(item.title)}</span></button></div>` : ''}
+      <div class="sidebar-profile">${accountMenu()}</div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">${icon(view === 'marks' ? 'mark' : view === 'inbox' ? 'tray' : 'book',15)}<span>${esc(name)}</span>
+          ${item ? icon('chevron-right',14) + `<strong>${esc(item.title)}</strong>` : ''}</div>
+        <div class="topbar-actions">
+          ${item ? `<a class="plain-button original-link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Original ${icon('external',14)}</a><button class="outline-button" data-action="toggle-marks" aria-expanded="${showReaderMarks}">${icon('panel-right',16)}<span>Notes</span></button>` : ''}
+          <div class="mobile-profile">${accountMenu()}</div>
+        </div>
+      </header>
+      <main class="main-content">${content}</main>
+    </div>
+    <nav class="mobile-nav" aria-label="Primary mobile">${navItem('library', 'Library', 'book')}${navItem('inbox', 'Inbox', 'tray')}${navItem('marks', 'Notebook', 'mark')}<button class="nav-item" data-action="add">${icon('plus')}<span>Add link</span></button></nav>
   </div>`;
 }
 
@@ -345,6 +346,7 @@ function switchAccount(user) {
   cloudStatus = user ? 'Loading your profile…' : 'Saved in this browser';
   if (!user && pendingClipURL) document.documentElement.dataset.kornuClipState = 'auth-required';
   view = 'library'; readerID = null;
+  openNoteID = draftNoteID = null;
   location.hash = '#/library';
   render();
   preloadCovers();
@@ -424,7 +426,7 @@ async function copyBrowserLibrary() {
 }
 
 function searchBar(placeholder = 'Search your readings') {
-  return `<label class="search-field">${icon('search', 18)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"><span>⌘ K</span></label>`;
+  return `<label class="search-field">${icon('search', 18)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"></label>`;
 }
 
 function readingRow(item, index = 0) {
@@ -435,7 +437,7 @@ function readingRow(item, index = 0) {
 }
 
 function abstractCover() {
-  return `<span class="continue-art" aria-hidden="true"><svg viewBox="0 0 144 144" xmlns="http://www.w3.org/2000/svg"><rect width="144" height="144" fill="#e9d8f0"/><path d="M0 0h72v72H0c0-39.8 32.2-72 72-72Z" fill="#ff672b"/><path d="M144 0v72H72C72 32.2 104.2 0 144 0Z" fill="#fff5ef"/><path d="M0 72h72v72C32.2 144 0 111.8 0 72Z" fill="#4f2b66"/><path d="M72 72h72v72c-39.8 0-72-32.2-72-72Z" fill="#ff672b"/></svg></span>`;
+  return `<span class="continue-art" aria-hidden="true">${icon('book',28)}</span>`;
 }
 
 function libraryPanel() {
@@ -456,7 +458,7 @@ function libraryPanel() {
 }
 
 function libraryView() {
-  return shell(`<div class="reader-placeholder"><span class="reader-placeholder-mark">✳</span><h2>Choose a reading.</h2><p>Open an article from your library to read and annotate it here.</p></div>`, 'Library');
+  return shell(libraryPanel(), 'Library');
 }
 
 function inboxView() {
@@ -476,7 +478,7 @@ function marksView() {
   return shell(`<div class="content-wrap"><div class="page-heading"><div><div class="eyebrow">YOUR PASSAGES</div><h1>Marks & Notes</h1><p>Open a mark to return to its place in the reading.</p></div></div>${searchBar('Search passages and notes')}
     <div class="marks-layout"><div class="marks-column"><div class="section-heading"><h2>Passages</h2><span class="count-label">${results.length}</span></div>${results.length ? results.map((mark) => {
       const item = store.readings.find((entry) => entry.id === mark.readingID);
-      return `<button class="mark-result" data-jump="${esc(mark.id)}"><span class="mark-kind">${mark.kind === 'note' ? `<i class="mark-number">${noteNumber(mark)}</i>` : esc(markNames[mark.kind])}</span><span class="mark-result-main"><span class="mark-source">${esc(item?.title || 'Reading')} · ${esc(item?.source || '')}</span><strong>“${esc(mark.quote)}”</strong>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</span><span class="mark-result-arrow">${icon('arrow', 18)}</span></button>`;
+      return `<button class="mark-result" data-jump="${esc(mark.id)}"><span class="mark-kind">${mark.kind === 'note' ? `${icon('message-square-text',15)} Note` : esc(markNames[mark.kind])}</span><span class="mark-result-main"><span class="mark-source">${esc(item?.title || 'Reading')} · ${esc(item?.source || '')}</span><strong>“${esc(mark.quote)}”</strong>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</span><span class="mark-result-arrow">${icon('arrow', 18)}</span></button>`;
     }).join('') : `<div class="empty marks-empty">${icon('mark', 24)}<strong>Your marks will gather here.</strong><p>Open a reading, select a passage, and add a highlight, underline, or note.</p><button class="outline-button" data-route="library">Browse library ${icon('arrow', 16)}</button></div>`}</div></div></div>`, 'Marks & Notes');
 }
 
@@ -507,6 +509,14 @@ function markedText(item, paragraph, index, richHTML = null) {
       else {
         const span = document.createElement('span');
         span.className = ['text-segment', ...new Set(active.map((mark) => `mark-${mark.kind}`))].join(' ');
+        const note = active.find(mark => mark.kind === 'note');
+        if (note) {
+          span.dataset.editNote = note.id;
+          span.tabIndex = 0;
+          span.setAttribute('role', 'button');
+          span.setAttribute('aria-label', 'Open note on ' + note.quote);
+          span.setAttribute('aria-expanded', String(openNoteID === note.id));
+        }
         span.textContent = piece;
         fragment.append(span);
       }
@@ -517,19 +527,52 @@ function markedText(item, paragraph, index, richHTML = null) {
 }
 
 function articleParagraph(item, text, index) {
-  const notes = marksFor(item.id).filter((mark) => mark.kind === 'note' && mark.paragraphIndex === index);
-  const figures = (item.images || []).filter((image) => image.afterParagraph === index).map((image) => `<figure><img src="${esc(image.url)}" alt="${esc(image.caption || '')}" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(image.caption)}</figcaption></figure>`).join('');
-  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item, text, index)}</p>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>${figures}`;
-}
-
-function notePreview(mark) {
-  if (!mark) return '';
-  return `<button class="passage-note-preview" data-edit-note="${esc(mark.id)}" data-note-preview="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}"><span>Note ${noteNumber(mark)}</span><em>${esc(mark.note)}</em></button>`;
+  const figures = (item.images || []).filter(image => image.afterParagraph === index).map(image =>
+    `<figure><img src="${esc(image.url)}" alt="${esc(image.caption || '')}" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(image.caption || '')}</figcaption></figure>`).join('');
+  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item,text,index)}</p></div>${figures}`;
 }
 
 function passageNote(mark) {
-  if (openNoteID !== mark.id) return '';
-  return `<form class="passage-note" data-note-id="${esc(mark.id)}" aria-label="Note ${noteNumber(mark)}"><div class="passage-note-top"><span>NOTE ${noteNumber(mark)}</span><button type="button" class="passage-note-close" data-close-note aria-label="Close note">${icon('close', 15)}</button></div><blockquote>“${esc(mark.quote)}”</blockquote><label for="passage-note-text">Your thought</label><textarea id="passage-note-text" rows="5" placeholder="Write beside this passage…">${esc(mark.note || '')}</textarea><div class="passage-note-foot"><span class="passage-note-status" aria-live="polite">Saved in this browser</span><button type="button" class="passage-note-delete" data-delete-mark="${esc(mark.id)}">Delete</button></div></form>`;
+  const status = account ? 'Saved here; syncing if connected' : 'Saved in this browser';
+  return `<form class="passage-note" data-note-id="${esc(mark.id)}" aria-label="Passage note">
+    <div class="passage-note-top"><label for="passage-note-text">Your note</label><button type="button" data-close-note>${icon('check',15)} Done</button></div>
+    <blockquote>${esc(mark.quote)}</blockquote>
+    <textarea id="passage-note-text" rows="5" placeholder="Write a thought…">${esc(mark.note || '')}</textarea>
+    <div class="passage-note-foot"><span class="passage-note-status" aria-live="polite">${status}</span><button type="button" data-delete-mark="${esc(mark.id)}">${icon('trash-2',14)} Delete</button></div>
+  </form>`;
+}
+
+function readerNotes(item) {
+  const marks = marksFor(item.id);
+  const active = marks.find(mark => mark.id === openNoteID);
+  return `<aside class="reader-aside ${showReaderMarks || active ? '' : 'reader-aside-hidden'}" aria-label="Notes and marks">
+    <div class="aside-heading"><div><strong>Notes &amp; marks</strong><span>${marks.length}</span></div>
+      <button class="aside-close" data-action="toggle-marks" aria-label="Close notes pane">${icon('panel-right-close',16)}</button></div>
+    <div class="aside-inner">${active ? passageNote(active) : marks.map(mark => `
+      <button class="aside-mark" ${mark.kind === 'note' ? 'data-edit-note' : 'data-jump'}="${esc(mark.id)}">
+        <span class="aside-mark-type">${icon(mark.kind === 'note' ? 'message-square-text' : mark.kind === 'underline' ? 'underline' : 'highlighter',13)}${esc(markNames[mark.kind])}</span>
+        <blockquote>${esc(mark.quote)}</blockquote>${mark.note ? `<p>${esc(mark.note)}</p>` : ''}
+        <span class="aside-mark-action">${mark.kind === 'note' ? 'Edit note' : 'Go to passage'}${icon('external',12)}</span>
+      </button>`).join('') || '<p class="aside-empty">Select a passage to add a highlight, underline, or note.</p>'}
+      ${active ? '' : `<button class="article-note-button" data-action="article-note">${icon('notebook-pen',15)}<span>${store.articleNotes[item.id] ? esc(store.articleNotes[item.id]) : 'Add a thought about this reading'}</span></button>`}
+    </div></aside>`;
+}
+
+function refreshReaderNotes() {
+  const item = reading();
+  if (!item || view !== 'reader') return;
+  const panel = $('.reader-aside');
+  if (panel) panel.outerHTML = readerNotes(item);
+  document.querySelectorAll('[data-action="toggle-marks"]').forEach(button => button.setAttribute('aria-expanded', String(showReaderMarks)));
+  document.querySelectorAll('.text-segment[data-edit-note]').forEach(span => span.setAttribute('aria-expanded', String(span.dataset.editNote === openNoteID)));
+}
+
+function refreshParagraph(index) {
+  const item = reading();
+  const element = $(`[data-paragraph="${index}"] .article-paragraph`);
+  if (!item || !element) return;
+  const block = item.blocks?.find(block => block.index === index);
+  element.innerHTML = markedText(item, item.paragraphs[index], index, block?.html);
 }
 
 function articleBlock(item, block) {
@@ -543,11 +586,10 @@ function articleBlock(item, block) {
   }
   const index = block.index;
   const paragraph = item.paragraphs[index] || '';
-  const notes = marksFor(item.id).filter((mark) => mark.kind === 'note' && mark.paragraphIndex === index);
   const tag = block.kind === 'heading' ? (block.level <= 2 ? 'h2' : 'h3') : block.kind === 'quote' ? 'blockquote' : block.kind === 'code' ? 'pre' : 'p';
   const typeClass = `body-${block.kind}`;
   const listPrefix = block.kind === 'list-item' ? `<span class="list-prefix" aria-hidden="true">${block.ordered ? `${Number(block.number) || 1}.` : '•'}</span>` : '';
-  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>`;
+  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}></div>`;
 }
 
 function bookReaderView(item) {
@@ -598,47 +640,26 @@ function readerView() {
   if (item.snapshotStored && !item.blocks) {
     return shell('<div class="content-wrap"><div class="review-screen"><div class="eyebrow">OPENING READING</div><h1>Preparing your copy.</h1><p>Loading the article and its saved images from this browser.</p></div></div>', item.title, 'Library');
   }
-  const itemMarks = marksFor(item.id);
-  const count = itemMarks.length;
-  const articleNote = store.articleNotes[item.id] || '';
-  const arrivalClass = arrivingClipID === item.id ? ' clip-arrival' : '';
-  if (arrivalClass) arrivingClipID = null;
-  return shell(`<div class="reader-layout"><div class="reader-main"><div class="reader-toolbar"><button class="back-button" data-action="close-reader">${icon('back', 17)} Back</button><span class="reader-toolbar-source">${esc(item.source)}</span><div class="reader-toolbar-right"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="plain-button">Original article ${icon('external', 15)}</a>${item.source !== 'Kornu sample' ? `<button class="plain-button recapture-button" data-retry="${esc(item.id)}" title="Capture this article again">${icon('download', 15)}<span>Recapture</span></button>` : ''}<button class="plain-button" data-action="toggle-marks">${icon('mark', 16)} Marks <span class="toolbar-count">${count}</span></button></div></div>
-    <article class="paper${arrivalClass}" id="reading-paper"><div class="article-overline">SAVED ${day(item.savedAt).toUpperCase()}</div><h1>${esc(item.title)}</h1><div class="article-meta"><span>${minutes(item)} min read</span><i aria-hidden="true"></i><span>${esc(item.source)}</span></div>${item.byline ? `<div class="article-byline">By ${esc(item.byline)}</div>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><div class="capture-notice-actions"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original ${icon('external', 14)}</a><button data-retry="${esc(item.id)}">Retry capture ${icon('arrow', 14)}</button></div></div>` : ''}<div class="article-rule"></div><div class="article-body">${item.blocks ? item.blocks.map((block) => articleBlock(item, block)).join('') : item.paragraphs.map((paragraph, index) => articleParagraph(item, paragraph, index)).join('')}</div><div class="article-end"><span class="end-mark">✳</span><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check', 15)}</button></div></article></div>
-    <aside class="reader-aside ${showReaderMarks ? '' : 'reader-aside-hidden'}"><div class="aside-inner"><div class="aside-heading"><span class="overline">THIS READING</span><button class="aside-close" data-action="toggle-marks" aria-label="Close marks">${icon('close', 16)}</button></div><h2>Room for thought.</h2><p class="aside-subtitle">Select a passage to highlight, underline, or leave a note.</p><div class="aside-divider"></div><div class="aside-section-heading"><strong>Your marks</strong><span>${count}</span></div>
-      ${itemMarks.length ? itemMarks.map((mark) => `<button class="aside-mark" data-jump="${esc(mark.id)}"><span class="aside-mark-type">${mark.kind === 'note' ? `NOTE ${noteNumber(mark)}` : esc(markNames[mark.kind]).toUpperCase()}</span><span>“${esc(mark.quote)}”</span>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</button>`).join('') : '<div class="aside-empty">Your first mark will appear here.</div>'}
-      <div class="aside-divider"></div><button class="article-note-button" data-action="article-note"><span class="overline">READING NOTE</span><span>${articleNote ? esc(articleNote) : 'Why did you save this? Add a thought.'}</span>${icon('arrow', 16)}</button>
-      <div class="aside-storage">Saved in this browser</div></div></aside></div>`, item.title, 'Library');
+  return shell(`<div class="reader-layout"><div class="reader-main">
+    <article class="paper" id="reading-paper">
+      <div class="article-overline">${esc(item.source)}<span>${minutes(item)} min read</span></div>
+      <h1>${esc(item.title)}</h1>
+      ${item.byline ? `<div class="article-byline">By ${esc(item.byline)}</div>` : ''}
+      ${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}
+      <div class="reader-toolbar"><span>Select a passage to highlight or add a note</span>
+        ${item.source !== 'Kornu sample' ? `<button class="plain-button" data-retry="${esc(item.id)}">${icon('download',14)} Recapture</button>` : ''}</div>
+      ${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><button data-retry="${esc(item.id)}">Retry capture</button></div>` : ''}
+      <div class="article-body">${item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : item.paragraphs.map((text,index) => articleParagraph(item,text,index)).join('')}</div>
+      <div class="article-end"><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check',15)}</button></div>
+    </article></div>${readerNotes(item)}</div>`, item.title);
 }
 
 function positionMarkers() {
-  const item = reading(); if (!item || view !== 'reader') return;
-  for (const button of document.querySelectorAll('.note-marker')) {
-    const mark = store.marks.find((entry) => entry.id === button.dataset.editNote);
-    const wrap = button.closest('.paragraph-wrap');
-    const paragraph = $('.article-paragraph', wrap);
-    if (!mark || !paragraph) continue;
-    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-    let node, offset = 0, found = null;
-    while ((node = walker.nextNode())) {
-      const length = node.textContent.length;
-      if (mark.start >= offset && mark.start < offset + length) { found = { node, offset: mark.start - offset }; break; }
-      offset += length;
-    }
-    if (found) {
-      const range = document.createRange(); range.setStart(found.node, found.offset); range.setEnd(found.node, Math.min(found.node.length, found.offset + 1));
-      const rect = range.getBoundingClientRect();
-      const lineTop = Math.max(2, rect.top - wrap.getBoundingClientRect().top);
-      button.style.top = `${lineTop + rect.height / 2 - button.offsetHeight / 2}px`;
-      const note = wrap.querySelector('.passage-note');
-      if (note) {
-        if (innerWidth > 1350 && !showReaderMarks) note.style.top = `${lineTop}px`;
-        else note.style.removeProperty('top');
-      }
-      const preview = wrap.querySelector(`[data-note-preview="${mark.id}"]`);
-      if (preview) preview.style.top = `${lineTop}px`;
-    }
-  }
+  const note = $('.reader-aside');
+  if (!note) return;
+  const viewport = window.visualViewport;
+  const keyboard = viewport ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
+  note.style.setProperty('--keyboard', keyboard + 'px');
 }
 
 async function hydrateReading(id) {
@@ -683,6 +704,9 @@ function render() {
   }
   const sameReader = view === 'reader' && lastRenderedReader === readerID && Boolean($('#reading-paper'));
   const previousScroll = sameReader ? window.scrollY : null;
+  const activeEditor = sameReader && document.activeElement?.id === 'passage-note-text' ? {
+    start:document.activeElement.selectionStart, end:document.activeElement.selectionEnd
+  } : null;
   const item = reading();
   if (view === 'reader' && ['ready', 'needsReview'].includes(item?.status) && item.snapshotStored && !item.blocks && !loadingSnapshots.has(item.id)) hydrateReading(item.id);
   if (view === 'reader') $('#app').innerHTML = readerView();
@@ -699,6 +723,11 @@ function render() {
     if (sameReader) requestAnimationFrame(() => window.scrollTo({ top: previousScroll, behavior: 'instant' }));
     else restorePosition();
   }
+  if (activeEditor) requestAnimationFrame(() => {
+    const field = $('#passage-note-text');
+    field?.focus({preventScroll:true});
+    field?.setSelectionRange(activeEditor.start, activeEditor.end);
+  });
   lastRenderedReader = view === 'reader' ? readerID : null;
 }
 
@@ -740,9 +769,34 @@ function addModal() {
 }
 
 function openPassageNote(mark) {
+  if (view !== 'reader' || mark.readingID !== readerID) { jumpTo(mark.id); return; }
+  if (openNoteID && openNoteID !== mark.id) closePassageNote(false);
   openNoteID = mark.id;
-  render();
-  requestAnimationFrame(() => $('#passage-note-text')?.focus({ preventScroll: true }));
+  showReaderMarks = true;
+  refreshParagraph(mark.paragraphIndex);
+  refreshReaderNotes();
+  positionMarkers();
+  const field = $('#passage-note-text');
+  field?.focus({preventScroll:true});
+  field?.setSelectionRange(field.value.length, field.value.length);
+}
+
+function closePassageNote(resume = true) {
+  const mark = store.marks.find(entry => entry.id === openNoteID);
+  if (!mark) { openNoteID = null; return; }
+  if (mark.id === draftNoteID && !mark.note?.trim()) {
+    store.marks = store.marks.filter(entry => entry.id !== mark.id);
+    save(mark.readingID);
+  }
+  draftNoteID = null;
+  openNoteID = null;
+  if (matchMedia('(max-width: 820px)').matches) showReaderMarks = false;
+  refreshParagraph(mark.paragraphIndex);
+  refreshReaderNotes();
+  if (resume) {
+    const anchor = $(`.text-segment[data-edit-note="${mark.id}"]`) || $(`[data-paragraph="${mark.paragraphIndex}"] .article-paragraph`);
+    if (anchor) { if (!anchor.hasAttribute('tabindex')) anchor.tabIndex = -1; anchor.focus({preventScroll:true}); }
+  }
 }
 
 function articleNoteModal() {
@@ -767,17 +821,19 @@ function inspectSelection() {
   selection = { paragraphIndex: Number(startParagraph.dataset.paragraph), start, end: start + quote.length, quote };
   const rect = range.getBoundingClientRect();
   const menu = $('#selection-menu');
-  menu.innerHTML = `<button data-mark-kind="highlight">Highlight</button><button data-mark-kind="underline">Underline</button><button data-mark-kind="note">Add note</button>`;
-  menu.style.left = `${Math.max(8, Math.min(innerWidth - 298, rect.left + rect.width / 2 - 145))}px`;
-  menu.style.top = `${Math.max(8, rect.top - 52)}px`;
+  menu.innerHTML = `<button data-mark-kind="highlight">${icon("highlighter",15)}Highlight</button><button data-mark-kind="underline">${icon("underline",15)}Underline</button><button data-mark-kind="note">${icon("message-square-text",15)}Add note</button>`;
   menu.hidden = false;
+  const {width,height} = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(innerWidth - width - 8, rect.left + (rect.width - width)/2)) + 'px';
+  menu.style.top = (rect.top > height + 12 ? rect.top - height - 8 : rect.bottom + 8) + 'px';
 }
 
 function addMark(kind) {
   if (!selection || !reading()) return;
+  if (openNoteID) closePassageNote(false);
   const mark = { id: uid(), readingID: readerID, kind, ...selection, note: '', createdAt: new Date().toISOString() };
   store.marks.push(mark); save(readerID); hideSelection();
-  if (kind === 'note') openPassageNote(mark);
+  if (kind === 'note') { draftNoteID = mark.id; openPassageNote(mark); }
   else { render(); notify(`${markNames[kind]} saved.`); }
 }
 
@@ -958,13 +1014,13 @@ document.addEventListener('click', (event) => {
     if (event.target.classList.contains('modal-backdrop')) closeModal();
     return;
   }
-  if (target.dataset.route) { hideSelection(); route(target.dataset.route); return; }
-  if (target.dataset.open) { hideSelection(); route('reader', target.dataset.open); return; }
+  if (target.dataset.route) { if (openNoteID) closePassageNote(false); hideSelection(); route(target.dataset.route); return; }
+  if (target.dataset.open) { if (openNoteID) closePassageNote(false); hideSelection(); route('reader', target.dataset.open); return; }
   if (target.dataset.bookHref) { activeBookView?.goTo(target.dataset.bookHref); $('#book-toc').hidden = true; return; }
   if (target.dataset.filter) { filter = target.dataset.filter; render(); return; }
   if (target.dataset.markKind) { addMark(target.dataset.markKind); return; }
   if (target.dataset.editNote) { const mark = store.marks.find((entry) => entry.id === target.dataset.editNote); if (mark) openPassageNote(mark); return; }
-  if (target.hasAttribute('data-close-note')) { openNoteID = null; render(); return; }
+  if (target.hasAttribute('data-close-note')) { closePassageNote(); return; }
   if (target.dataset.deleteMark) { const mark = store.marks.find((entry) => entry.id === target.dataset.deleteMark); store.marks = store.marks.filter((entry) => entry.id !== target.dataset.deleteMark); openNoteID = null; save(mark?.readingID); closeModal(); render(); notify('Note removed.'); return; }
   if (target.dataset.jump) { jumpTo(target.dataset.jump); return; }
   if (target.dataset.retry) { const item = store.readings.find((entry) => entry.id === target.dataset.retry); if (item) importLink(item.url, item.id); return; }
@@ -977,7 +1033,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'close-modal') closeModal();
   else if (action === 'close-reader') { hideSelection(); location.hash = '#/library'; }
   else if (action === 'focus-search') { if (view === 'reader') route('library'); requestAnimationFrame(() => $('#library-search')?.focus()); }
-  else if (action === 'toggle-marks') { showReaderMarks = !showReaderMarks; render(); }
+  else if (action === 'toggle-marks') { const wasOpen = showReaderMarks; if (openNoteID) closePassageNote(); showReaderMarks = !wasOpen; refreshReaderNotes(); positionMarkers(); }
   else if (action === 'article-note') articleNoteModal();
   else if (action === 'book-toc') { const toc = $('#book-toc'); if (toc) toc.hidden = !toc.hidden; }
   else if (action === 'book-prev') activeBookView?.prev();
@@ -1001,7 +1057,7 @@ document.addEventListener('submit', (event) => {
 document.addEventListener('input', (event) => {
   if (event.target.id === 'passage-note-text') {
     const mark = store.marks.find((entry) => entry.id === event.target.closest('[data-note-id]')?.dataset.noteId);
-    if (mark) { mark.note = event.target.value; save(mark.readingID); $('.passage-note-status').textContent = account ? 'Saved here; syncing if connected' : 'Saved in this browser'; }
+    if (mark) { mark.note = event.target.value; const stored = save(mark.readingID); $('.passage-note-status').textContent = stored ? (account ? 'Saved here; syncing if connected' : 'Saved in this browser') : 'Kept for this visit; cloud save queued'; }
   }
   if (event.target.id === 'library-search') {
     search = event.target.value;
@@ -1015,14 +1071,21 @@ document.addEventListener('change', (event) => {
   if (event.target.id === 'book-file') importBookFile(event.target.files?.[0]);
 });
 
+$('#selection-menu').addEventListener('pointerdown', event => { if (event.target.closest('button')) event.preventDefault(); });
+window.visualViewport?.addEventListener('resize', positionMarkers);
+window.visualViewport?.addEventListener('scroll', positionMarkers);
 document.addEventListener('mouseup', () => setTimeout(inspectSelection, 0));
 document.addEventListener('touchend', () => setTimeout(inspectSelection, 180), { passive: true });
 document.addEventListener('keyup', (event) => {
-  if (event.key === 'Escape') { closeModal(); hideSelection(); if (openNoteID) { openNoteID = null; render(); } return; }
+  if (event.key === 'Escape') { closeModal(); hideSelection(); if (openNoteID) closePassageNote(); return; }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Shift') setTimeout(inspectSelection, 0);
 });
 document.addEventListener('keydown', (event) => {
-  if (event.target.id === 'passage-note-text' && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); openNoteID = null; render(); return; }
+  if (event.isComposing) return;
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('.text-segment[data-edit-note]')) {
+    event.preventDefault(); event.target.click(); return;
+  }
+  if (event.target.id === 'passage-note-text' && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); closePassageNote(); return; }
   if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !event.metaKey && !event.ctrlKey && event.key.toLowerCase() === 'n' && selection) { event.preventDefault(); addMark('note'); return; }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (view === 'reader') route('library'); requestAnimationFrame(() => $('#library-search')?.focus()); }
   if (activeBookView && !$('#modal-root').children.length && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
@@ -1041,6 +1104,7 @@ window.addEventListener('scroll', () => {
   }, 400);
 }, { passive: true });
 window.addEventListener('hashchange', () => {
+  if (openNoteID) closePassageNote(false);
   pendingClipURL = clipFromHash() || pendingClipURL;
   if (pendingClipURL) sessionStorage.setItem('kornu.pendingClip', pendingClipURL);
   const parts = location.hash.split('/');
@@ -1051,11 +1115,6 @@ window.addEventListener('hashchange', () => {
   window.scrollTo({ top: 0, behavior: 'instant' }); render(); importPendingClip();
 });
 
-if (view === 'library' && matchMedia('(min-width: 1251px)').matches) {
-  const selected = visibleReadings().find((item) => item.status === 'ready' && (store.progress[item.id] || 0) > 0 && (store.progress[item.id] || 0) < 100)
-    || visibleReadings().find((item) => item.status === 'ready');
-  if (selected) { view = 'reader'; readerID = selected.id; openInitialReaderAtTop = true; history.replaceState(null, '', `#/reader/${selected.id}`); }
-}
 render();
 preloadCovers();
 if (cloud.configured) {

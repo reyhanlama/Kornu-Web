@@ -75,6 +75,7 @@ let filter = 'all';
 let showReaderMarks = !matchMedia('(max-width: 820px)').matches;
 let draftNoteID = null;
 let selection = null;
+let hoveredMark = null;
 let openNoteID = null;
 let toastTimer;
 let progressTimer;
@@ -509,6 +510,7 @@ function markedText(item, paragraph, index, richHTML = null) {
       else {
         const span = document.createElement('span');
         span.className = ['text-segment', ...new Set(active.map((mark) => `mark-${mark.kind}`))].join(' ');
+        span.dataset.markIds = active.map(mark => mark.id).join(' ');
         const note = active.find(mark => mark.kind === 'note');
         if (note) {
           span.dataset.editNote = note.id;
@@ -534,7 +536,7 @@ function articleParagraph(item, text, index) {
 
 function passageNote(mark) {
   const status = account ? 'Saved here; syncing if connected' : 'Saved in this browser';
-  return `<form class="passage-note" data-note-id="${esc(mark.id)}" aria-label="Passage note">
+  return `<form class="passage-note" data-mark-ids="${esc(mark.id)}" data-note-id="${esc(mark.id)}" aria-label="Passage note">
     <div class="passage-note-top"><label for="passage-note-text">Your note</label><button type="button" data-close-note>${icon('check',15)} Done</button></div>
     <blockquote>${esc(mark.quote)}</blockquote>
     <textarea id="passage-note-text" rows="5" placeholder="Write a thought…">${esc(mark.note || '')}</textarea>
@@ -549,7 +551,7 @@ function readerNotes(item) {
     <div class="aside-heading"><div><strong>Notes &amp; marks</strong><span>${marks.length}</span></div>
       <button class="aside-close" data-action="toggle-marks" aria-label="Close notes pane">${icon('panel-right-close',16)}</button></div>
     <div class="aside-inner">${active ? passageNote(active) : marks.map(mark => `
-      <button class="aside-mark" ${mark.kind === 'note' ? 'data-edit-note' : 'data-jump'}="${esc(mark.id)}">
+      <button class="aside-mark" data-mark-ids="${esc(mark.id)}" ${mark.kind === 'note' ? 'data-edit-note' : 'data-jump'}="${esc(mark.id)}">
         <span class="aside-mark-type">${icon(mark.kind === 'note' ? 'message-square-text' : mark.kind === 'underline' ? 'underline' : 'highlighter',13)}${esc(markNames[mark.kind])}</span>
         <blockquote>${esc(mark.quote)}</blockquote>${mark.note ? `<p>${esc(mark.note)}</p>` : ''}
         <span class="aside-mark-action">${mark.kind === 'note' ? 'Edit note' : 'Go to passage'}${icon('external',12)}</span>
@@ -565,6 +567,7 @@ function refreshReaderNotes() {
   if (panel) panel.outerHTML = readerNotes(item);
   document.querySelectorAll('[data-action="toggle-marks"]').forEach(button => button.setAttribute('aria-expanded', String(showReaderMarks)));
   document.querySelectorAll('.text-segment[data-edit-note]').forEach(span => span.setAttribute('aria-expanded', String(span.dataset.editNote === openNoteID)));
+  emphasizeMarks();
 }
 
 function refreshParagraph(index) {
@@ -573,6 +576,7 @@ function refreshParagraph(index) {
   if (!item || !element) return;
   const block = item.blocks?.find(block => block.index === index);
   element.innerHTML = markedText(item, item.paragraphs[index], index, block?.html);
+  emphasizeMarks();
 }
 
 function articleBlock(item, block) {
@@ -728,6 +732,7 @@ function render() {
     field?.focus({preventScroll:true});
     field?.setSelectionRange(activeEditor.start, activeEditor.end);
   });
+  emphasizeMarks();
   lastRenderedReader = view === 'reader' ? readerID : null;
 }
 
@@ -1007,6 +1012,34 @@ async function preloadCovers() {
   }));
   if (generation === accountGeneration && (view === 'library' || view === 'reader')) render();
 }
+
+// Link every fragment of a mark, including ranges split by rich text or overlaps.
+function emphasizeMarks() {
+  const focusedMark = document.activeElement?.closest('[data-mark-ids]');
+  const source = hoveredMark?.isConnected ? hoveredMark : focusedMark;
+  const ids = new Set(source?.dataset.markIds.split(' ') || []);
+  document.querySelectorAll('#reading-paper [data-mark-ids], .reader-aside [data-mark-ids]').forEach(element => {
+    const matches = element.dataset.markIds.split(' ').some(id => ids.has(id));
+    element.classList.toggle('is-mark-linked', matches);
+  });
+}
+
+document.addEventListener('pointerover', event => {
+  if (event.pointerType === 'touch') return;
+  const mark = event.target.closest('[data-mark-ids]');
+  if (mark === hoveredMark) return;
+  hoveredMark = mark;
+  emphasizeMarks();
+});
+document.addEventListener('pointerout', event => {
+  if (event.pointerType === 'touch') return;
+  const next = event.relatedTarget?.closest?.('[data-mark-ids]') || null;
+  if (next === hoveredMark) return;
+  hoveredMark = next;
+  emphasizeMarks();
+});
+document.addEventListener('focusin', emphasizeMarks);
+document.addEventListener('focusout', () => queueMicrotask(emphasizeMarks));
 
 document.addEventListener('click', (event) => {
   const target = event.target.closest('[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');

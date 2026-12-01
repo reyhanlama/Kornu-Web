@@ -214,3 +214,35 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible 
 .workspace-design .article-table-scroll table { color:#62586b; }
 .workspace-design .article-table-scroll td,.workspace-design .article-table-scroll th { border-color:var(--line); }
 .workspace-design .article-end { border-color:var(--line); }
+
+/* Linked emphasis changes paint only, keeping the passage's layout steady. */
+.workspace-design .text-segment.mark-note.is-mark-linked {
+  background:#dfc9ef;
+  text-decoration-color:#9272ad;
+  box-shadow:inset 0 -1px 0 #b594ce;
+}
+.workspace-design .text-segment.mark-highlight.is-mark-linked {
+  background:#efd17f;
+  box-shadow:inset 0 -1px 0 #c9a244;
+}
+.workspace-design .text-segment.mark-underline.is-mark-linked {
+  background:#ede2f6;
+  text-decoration-color:#9272ad;
+}
+.workspace-design .text-segment.is-mark-linked {
+  -webkit-box-decoration-break:clone;
+  box-decoration-break:clone;
+}
+.workspace-design .aside-mark.is-mark-linked,
+.workspace-design .aside-mark.is-mark-linked:hover {
+  background:#f3ecf9;
+  box-shadow:inset 2px 0 0 #c6a8dc;
+}
+.workspace-design .aside-mark.is-mark-linked blockquote {
+  color:#725585;
+  border-left-color:#b394c9;
+}
+.workspace-design .passage-note.is-mark-linked blockquote {
+  color:#725585;
+  border-left-color:#b394c9;
+}

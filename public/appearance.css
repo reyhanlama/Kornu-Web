@@ -40,6 +40,9 @@ html[data-theme=dark] .workspace-design input { color:var(--reader-strong); }
 html[data-theme=dark] .workspace-design :is(.reading-row,.mark-result,.continue-reading):hover { background:var(--reader-hover); }
 #selection-menu { max-height:calc(100dvh - 24px);overflow:auto;background:var(--reader-paper);border:1px solid var(--reader-border);border-radius:9px;box-shadow:0 6px 24px #00000030;padding:4px; }
 #selection-menu button { color:var(--reader-text);font:500 13px/1.5 "Reader Inter",system-ui,sans-serif;border:0;border-radius:5px;background:transparent;min-height:36px; }
+#selection-menu { flex-wrap:wrap;max-width:calc(100vw - 24px); }
+#selection-menu [data-define-word] { display:flex;align-items:center;gap:6px; }
+#selection-menu button:focus-visible { outline:2px solid var(--reader-accent);outline-offset:-2px; }
 #selection-menu button:hover { background:var(--reader-hover); }
 #selection-menu [data-mark-kind=note] { border:0;margin:0;color:var(--reader-strong); }
 #selection-menu svg { color:inherit; }
@@ -65,3 +68,27 @@ html[data-theme=dark] .workspace-design :is(.reading-row,.mark-result,.continue-
 .reader-dialog nav button { display:flex;align-items:center;gap:12px;width:100%;padding:12px;border:0;border-radius:6px;background:transparent;color:var(--reader-text);font:450 14px/1.5 "Reader Inter",system-ui,sans-serif;text-align:left;cursor:pointer; }
 .reader-dialog nav button[aria-current=location] { background:var(--reader-selected);color:var(--reader-strong); }
 .reader-dialog :focus-visible { outline:2px solid var(--reader-accent);outline-offset:3px; }
+
+.definition-bubble { position:fixed;z-index:80;display:flex;flex-direction:column;width:min(350px,calc(100vw - 24px));box-sizing:border-box;overflow:hidden;padding:0;border:1px solid var(--reader-border);border-radius:14px;background:var(--reader-panel);color:var(--reader-text);box-shadow:0 12px 40px #00000038,0 2px 8px #00000020;font:400 15px/1.65 "Reader Inter",system-ui,sans-serif; }
+.definition-bubble[hidden] { display:none; }
+.definition-bubble header { display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px 20px 12px;flex:none; }
+.definition-label { color:var(--reader-muted);font-size:10px;font-weight:550;letter-spacing:.08em; }
+.definition-bubble h2 { margin:3px 0 0;font:550 25px/1.3 "Reader Inter",system-ui,sans-serif;letter-spacing:-.035em;color:var(--reader-strong);overflow-wrap:anywhere; }
+.definition-bubble [data-close-definition] { display:grid;place-items:center;flex:none;width:34px;height:34px;margin:-6px -7px 0 0;padding:0;border:0;border-radius:7px;background:transparent;color:var(--reader-muted);cursor:pointer; }
+.definition-bubble button:hover { background:var(--reader-hover);color:var(--reader-strong); }
+.definition-bubble button:active { background:var(--reader-selected); }
+.definition-bubble :focus-visible { outline:2px solid var(--reader-accent);outline-offset:2px; }
+.definition-body { padding:0 20px 18px;overflow:auto;overscroll-behavior:contain;min-height:0; }
+.definition-body p { margin:0; }
+.definition-body .definition-phonetic { color:var(--reader-muted);font-size:13px;margin:0 0 16px; }
+.definition-body ol { padding-left:20px;margin:0; }
+.definition-body li { padding-left:3px;margin:0 0 17px; }
+.definition-body li:last-child { margin-bottom:0; }
+.definition-body li::marker { color:var(--reader-faint);font-size:12px; }
+.definition-part { display:block;color:var(--reader-accent);font-size:12px;font-style:italic;margin:0 0 4px; }
+.definition-body blockquote { margin:9px 0 0;padding:0 0 0 11px;border-left:2px solid var(--reader-border);color:var(--reader-muted);font-size:13px; }
+.definition-body .definition-source { margin:18px 0 0;font-size:11px;color:var(--reader-muted); }
+.definition-bubble a { color:inherit;text-underline-offset:3px; }
+.definition-bubble footer { padding:11px 20px;border-top:1px solid var(--reader-border);color:var(--reader-muted);font-size:11px;flex:none; }
+.definition-bubble footer span { display:block;font-size:10px;color:var(--reader-faint); }
+.definition-retry { font:500 13px/1.5 "Reader Inter",system-ui,sans-serif;border:1px solid var(--reader-border);border-radius:7px;background:var(--reader-field);color:var(--reader-strong);padding:7px 12px;margin-top:12px;cursor:pointer; }

@@ -1,9 +1,11 @@
 import { icon } from './icons.js';
-import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, getAllSnapshotEntries, getAllAssets } from './storage.js';
+import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, stageRestoreFiles, discardRestoreFiles } from './storage.js';
 import { cloud } from './cloud.js';
 import { inspectBook, openBook } from './book.js';
 import {readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition} from './reader-model.js';
 import {dictionaryWord,lookupDefinition} from './dictionary.js';
+import {collectionOf,findReading,matchesSearch,notesMarkdown,sanitizeReadingHTML} from './library.js';
+import {createBackup,validateBackup,planRestore,cloneReading,readingFingerprint,decodeFile,MAX_BACKUP_BYTES} from './transfer.js';
 
 let appearance = 'dark';
 try { appearance = localStorage.getItem('kornu.appearance.v1') === 'light' ? 'light' : 'dark'; } catch {}
@@ -21,13 +23,17 @@ let definitionRequest = null;
 let definitionCurrentWord = null;
 const readerPositions = new Map();
 const notebookPosition = {y:0};
+let libraryJourney = null;
+let routedFromLibrary = false;
+let lastRenderedView = null;
+const warmingReadings = new Set();
 let restoreNotebookPosition = false;
 const readerScroller = () => document.querySelector('.product-reader #reading-paper');
 const readerPositionKey = id => `kornu.reader-position.v1.${account?.id || 'guest'}.${id}`;
 
 function rememberPosition() {
   const scroller = readerScroller();
-  if (!scroller || !readerID) return;
+  if (!scroller || !readerID || scroller.querySelector('.article-body[aria-busy=true]')) return;
   const position = captureReaderPosition(scroller);
   readerPositions.set(readerID,position);
   try { sessionStorage.setItem(readerPositionKey(readerID),JSON.stringify(position)); } catch {}
@@ -86,6 +92,19 @@ let authReady = false;
 let cloudStatus = 'Saved in this browser';
 let dirtyReadings = new Set();
 let uploadedAssets = new Set();
+let revisions = new Map();
+let localSaveFailed = false;
+let mutationVersion = 0;
+let retryDelay = 2000;
+let refreshing = false;
+let collection = 'active';
+let collectionUndo = null;
+let pendingRestore = null;
+let transferBusy = false;
+let pendingSearchHit = null;
+const searchSnapshots = new Map();
+const indexingIDs = new Set();
+const indexingErrors = new Set();
 let syncTimer;
 let syncing = false;
 let accountGeneration = 0;
@@ -119,6 +138,7 @@ let openInitialReaderAtTop = false;
 let activeBookView = null;
 let bookMountToken = 0;
 const loadingSnapshots = new Set();
+const snapshotErrors = new Map();
 const assetURLs = new Map();
 const snapshotCacheKey = (id) => account ? `account:${account.id}:snapshot:${id}` : id;
 const assetCacheKey = (key) => account ? `account:${account.id}:asset:${key}` : key;
@@ -138,25 +158,26 @@ const compactItem = (item) => {
   return metadata;
 };
 const persistedMarks = () => store.marks.filter(mark => mark.id !== draftNoteID || mark.note?.trim()).map(mark => convertedMark?.id === mark.id && !mark.note?.trim() ? convertedMark : mark);
-const compactStore = () => ({ ...store, marks:persistedMarks(), readings: store.readings.map(compactItem) });
+const compactStore = () => ({ readings:store.readings.map(compactItem), marks:persistedMarks(), articleNotes:store.articleNotes, progress:store.progress, _sync:{pending:[...dirtyReadings],revisions:Object.fromEntries(revisions)} });
 const persistStore = () => {
-  try { localStorage.setItem(activeStoreKey, JSON.stringify(compactStore())); return true; }
-  catch { notify('Browser storage is full. Export a backup from the menu.'); return false; }
+  try { localStorage.setItem(activeStoreKey, JSON.stringify(compactStore())); localSaveFailed=false;return true; }
+  catch { localSaveFailed=true;setCloudStatus('Couldn’t save on this device');notify('Couldn’t save on this device. Keep this tab open and export a backup.');return false; }
 };
 const save = (readingID = null) => {
-  const stored = persistStore();
+  mutationVersion++;
   if (account && readingID) {
     dirtyReadings.add(readingID);
     changeVersions.set(readingID, (changeVersions.get(readingID) || 0) + 1);
-    persistPending();
-    scheduleCloudSync();
   }
+  const stored=persistStore();
+  if (account && readingID) { persistPending();scheduleCloudSync(); }
   return stored;
 };
 const uid = () => crypto.randomUUID();
 const reading = () => store.readings.find((item) => item.id === readerID);
 // Book support is paused in this web preview. Preserve saved books for a later release.
-const visibleReadings = () => store.readings.filter((item) => item.kind !== 'book');
+const visibleReadings = () => store.readings.filter(item => item.kind !== 'book' && !item.trashedAt);
+const activeReadings = () => visibleReadings().filter(item => !item.archivedAt);
 const marksFor = (id) => store.marks.filter((mark) => mark.readingID === id).sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.start - b.start);
 const wordCount = (item) => item.wordCount || item.paragraphs?.join(' ').trim().split(/\s+/).length || 0;
 const minutes = (item) => Math.max(1, Math.ceil(wordCount(item) / 220));
@@ -169,6 +190,10 @@ const notify = (message) => {
 
 function route(next, id) {
   rememberPosition();
+  if (view === 'library' && next !== 'library') {
+    libraryJourney = {y:scrollY,id:next === 'reader' ? id : null};
+    routedFromLibrary = true;
+  }
   if (view === 'marks') { notebookPosition.y = scrollY;restoreNotebookPosition = false; }
   if (next === 'marks' && view === 'reader') { notebookReturnID = readerID;restoreNotebookPosition = true; }
   const destination = next === 'reader' ? `#/reader/${id}` : `#/${next}`;
@@ -177,7 +202,7 @@ function route(next, id) {
 }
 
 function navItem(area, label, symbol) {
-  return `<button class="nav-item ${view === area || (view === 'reader' && area === 'library') ? 'active' : ''}" data-route="${area}">${icon(symbol)}<span>${label}</span>${area === 'inbox' && visibleReadings().some((item) => item.status !== 'ready') ? '<i class="nav-dot"></i>' : ''}</button>`;
+  return `<button class="nav-item ${view === area || (view === 'reader' && area === 'library') ? 'active' : ''}" data-route="${area}" aria-label="${esc(label)}">${icon(symbol)}<span>${label}</span>${area === 'inbox' && activeReadings().some((item) => item.status !== 'ready') ? '<i class="nav-dot"></i>' : ''}</button>`;
 }
 
 function profileName() {
@@ -191,22 +216,26 @@ function profileInitials() {
 function accountMenu() {
   const trigger = account ? `<span class="account-avatar" aria-hidden="true">${esc(profileInitials())}</span><span class="account-trigger-name">${esc(profileName().split(' ')[0])}</span>` : `${icon('dots', 20)}<span>More</span>`;
   const profile = account ? `<button class="menu-profile" data-action="account"><span class="account-avatar" aria-hidden="true">${esc(profileInitials())}</span><span class="menu-profile-copy"><strong>${esc(profileName())}</strong><small>${esc(account.email || '')}</small></span></button><div class="more-status" data-cloud-status>${esc(cloudStatus)}</div><button data-action="account">${icon('account', 17)} View profile</button>` : `<div class="more-status" data-cloud-status>Saved in this browser</div><button data-action="account">${icon('account', 17)} Sign in with Google</button>`;
-  return `<details class="topbar-more account-menu"><summary aria-label="${account ? 'Open profile menu' : 'More options'}">${trigger}</summary><div class="more-panel">${profile}<button data-action="reader-settings">Settings</button><button data-action="backup">${icon('download', 17)} Export backup</button><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy at Kornu</a>${account ? `<div class="menu-divider"></div><button data-action="sign-out">Sign out</button>` : ''}</div></details>`;
+  return `<details class="topbar-more account-menu"><summary aria-label="${account ? 'Open profile menu' : 'More options'}">${trigger}</summary><div class="more-panel">${profile}<button data-action="reader-settings">Settings</button><button data-action="retry-sync">Retry sync</button><button data-action="backup">${icon('download', 17)} Export backup</button><button data-action="restore-backup">Restore backup</button><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy at Kornu</a>${account ? `<div class="menu-divider"></div><button data-action="sign-out">Sign out</button>` : ''}</div></details>`;
+}
+
+function workspaceSidebar(item, withOutline = false) {
+  return `<aside class="sidebar">
+      <button class="brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button>
+      <nav class="sidebar-nav" aria-label="Primary">
+        ${navItem('library', 'Library', 'book')}${navItem('marks', 'Notebook', 'mark')}${navItem('inbox', 'Inbox', 'tray')}
+      </nav>
+      <button class="primary-button sidebar-add" data-action="add" aria-label="Add a link">${icon('plus',16)}<span>Add a link</span></button>
+      ${withOutline ? `<aside class="workspace-sidebar reader-outline" ${readingOutline(item).length ? '' : 'hidden'}><p class="desk-nav-label">IN THIS READING</p><nav aria-label="Article sections">${outlineButtons(item)}</nav></aside>` : item ? `<div class="sidebar-current"><p>Current reading</p><button data-open="${esc(item.id)}">${icon('book',15)}<span>${esc(item.title)}</span></button></div>` : ''}
+      <div class="sidebar-profile">${accountMenu()}</div>
+    </aside>`;
 }
 
 function shell(content, title) {
   const item = view === 'reader' ? reading() : null;
   const name = view === 'marks' ? 'Notebook' : view === 'reader' ? 'Reading' : title;
   return `<div class="app-shell workspace-design view-${view} ${focusReading && view === 'reader' ? 'is-focus-reading' : ''}">
-    <aside class="sidebar">
-      <button class="brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button>
-      <nav class="sidebar-nav" aria-label="Primary">
-        ${navItem('library', 'Library', 'book')}${navItem('marks', 'Notebook', 'mark')}${navItem('inbox', 'Inbox', 'tray')}
-      </nav>
-      <button class="primary-button sidebar-add" data-action="add">${icon('plus',16)}<span>Add a link</span></button>
-      ${item ? `<div class="sidebar-current"><p>Current reading</p><button data-open="${esc(item.id)}">${icon('book',15)}<span>${esc(item.title)}</span></button></div>` : ''}
-      <div class="sidebar-profile">${accountMenu()}</div>
-    </aside>
+    ${workspaceSidebar(item)}
     <div class="workspace">
       <header class="topbar">
         <div class="breadcrumb">${account?.id === 'local-design-preview' ? '<span class="local-preview-label">Local preview</span>' : ''}${icon(view === 'marks' ? 'mark' : view === 'inbox' ? 'tray' : 'book',15)}<span>${esc(name)}</span>
@@ -238,139 +267,124 @@ function setCloudStatus(message) {
   document.querySelectorAll('[data-cloud-status]').forEach((element) => { element.textContent = message; });
 }
 
+function accountGuard(generation = accountGeneration) {
+  return () => { if (generation !== accountGeneration) throw new Error('The account changed. This operation was stopped.'); };
+}
+
 function persistPending() {
-  if (account) localStorage.setItem(dirtyStoreKey(account.id), JSON.stringify([...dirtyReadings]));
-}
-
-function persistUploaded() {
-  if (account) localStorage.setItem(uploadedStoreKey(account.id), JSON.stringify([...uploadedAssets]));
-}
-
-function scheduleCloudSync(delay = 1400) {
   if (!account) return;
-  setCloudStatus('Saving to your profile…');
+  try { localStorage.setItem(dirtyStoreKey(account.id),JSON.stringify([...dirtyReadings])); }
+  catch { /* The library's atomic _sync record is the primary outbox. */ }
+}
+function persistUploaded() {
+  if (!account) return;
+  try { localStorage.setItem(uploadedStoreKey(account.id),JSON.stringify([...uploadedAssets])); }
+  catch { /* Immutable file uploads can be retried safely. */ }
+}
+function scheduleCloudSync(delay = 1400, announce = true) {
+  if (!account || !dirtyReadings.size) return;
+  if (announce && !localSaveFailed) setCloudStatus('Saved on this device · syncing…');
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(flushCloudSync, delay);
+  syncTimer=setTimeout(flushCloudSync,delay);
 }
 
 async function flushCloudSync() {
   if (!account || syncing) return;
-  syncing = true;
-  const userID = account.id;
+  syncing=true;
+  const userID=account.id,generation=accountGeneration,guard=accountGuard(generation);
   try {
-    while (account?.id === userID && dirtyReadings.size) {
-      const readingID = dirtyReadings.values().next().value;
-      const item = store.readings.find((entry) => entry.id === readingID);
-      if (!item) { dirtyReadings.delete(readingID); persistPending(); continue; }
-      if (item.status === 'preparing') break;
-      const version = changeVersions.get(readingID) || 0;
-      const snapshot = item.snapshotStored ? await localSnapshot(readingID) : null;
-      if (account?.id !== userID) return;
-      if (item.snapshotStored && !snapshot) throw new Error('A saved article copy is missing on this browser.');
-      const keys = [...new Set([...((snapshot?.blocks || []).map((block) => block.assetKey)), item.coverAssetKey].filter(Boolean))];
-      for (const key of keys) {
-        if (uploadedAssets.has(key)) continue;
-        const blob = await localAsset(key);
-        if (account?.id !== userID) return;
-        if (!blob) continue;
-        await cloud.uploadAsset(userID, key, blob);
-        uploadedAssets.add(key);
-        persistUploaded();
+    for (const readingID of [...dirtyReadings]) {
+      guard();
+      const item=store.readings.find(entry=>entry.id===readingID);
+      if (!item) {dirtyReadings.delete(readingID);continue;}
+      if (item.status==='preparing') continue;
+      const version=changeVersions.get(readingID) || 0;
+      const snapshot=item.snapshotStored ? await localSnapshot(readingID) : null;guard();
+      if(item.snapshotStored && !snapshot)throw new Error('A saved article copy is missing on this device.');
+      const payload=structuredClone({item:compactItem(item),snapshot,marks:persistedMarks().filter(mark=>mark.readingID===readingID),progress:store.progress[readingID] || 0,articleNote:store.articleNotes[readingID] || ''});
+      const keys=[...new Set([...(snapshot?.blocks || []).map(block=>block.assetKey),item.coverAssetKey].filter(Boolean))];
+      for(const key of keys) {
+        if(uploadedAssets.has(key))continue;
+        const blob=await savedAsset(key);guard();
+        if(!blob)throw new Error('An image is missing on this device. Reopen the reading before syncing.');
+        await cloud.uploadAsset(userID,key,blob);guard();uploadedAssets.add(key);persistUploaded();
       }
-      if (item.kind === 'book' && !uploadedAssets.has(`${readingID}:book`)) {
-        const file = await localBook(readingID);
-        if (account?.id !== userID) return;
-        if (!file) throw new Error('A saved book file is missing on this browser.');
-        await cloud.uploadBook(userID, readingID, file);
-        uploadedAssets.add(`${readingID}:book`);
-        persistUploaded();
+      if(item.kind==='book' && !uploadedAssets.has(readingID+':book')) {
+        const file=await localBook(readingID);guard();if(!file)throw new Error('A saved book file is missing.');
+        await cloud.uploadBook(userID,readingID,file);guard();uploadedAssets.add(readingID+':book');persistUploaded();
       }
-      await cloud.saveReading(userID, readingID, {
-        item: compactItem(item), snapshot,
-        marks: persistedMarks().filter(mark => mark.readingID === readingID), progress: store.progress[readingID] || 0,
-        articleNote: store.articleNotes[readingID] || ''
-      });
-      if (account?.id !== userID) return;
-      if ((changeVersions.get(readingID) || 0) === version) {
+      const result=await cloud.saveReading(userID,readingID,payload,revisions.get(readingID) ?? null);guard();
+      if(result?.status==='conflict') {await preserveConflict(readingID,result,generation);guard();continue;}
+      if(result?.status!=='saved' || !Number.isSafeInteger(result.revision))throw new Error('The profile did not confirm this save. Your changes stay on this device.');
+      revisions.set(readingID,result.revision);
+      if((changeVersions.get(readingID) || 0)===version) {
         dirtyReadings.delete(readingID);
-        persistPending();
-        if (clipPendingSync?.id === readingID) {
-          document.documentElement.dataset.kornuClipState = clipPendingSync.state;
-          clipPendingSync = null;
-        }
+        if(clipPendingSync?.id===readingID){document.documentElement.dataset.kornuClipState=clipPendingSync.state;clipPendingSync=null;}
       }
+      persistStore();persistPending();
     }
-    if (account?.id === userID) setCloudStatus(dirtyReadings.size ? 'Saved here; waiting to sync' : 'Saved to your profile');
-  } catch (error) {
-    if (account?.id === userID) {
-      setCloudStatus('Saved here; cloud sync paused');
-      if (clipPendingSync) {
-        document.documentElement.dataset.kornuClipState = `${clipPendingSync.state}-local`;
-        clipPendingSync = null;
-      }
-      notify(error.message || 'Cloud sync is unavailable right now.');
+    guard();retryDelay=2000;
+    if(!localSaveFailed)setCloudStatus(dirtyReadings.size ? 'Saved on this device · waiting to sync' : 'Saved to your profile');
+    if(dirtyReadings.size && ![...dirtyReadings].every(id=>store.readings.find(item=>item.id===id)?.status==='preparing'))scheduleCloudSync(1400,false);
+  } catch(error) {
+    if(generation===accountGeneration) {
+      if(!localSaveFailed)setCloudStatus('Saved on this device · sync paused');
+      if(clipPendingSync){document.documentElement.dataset.kornuClipState=clipPendingSync.state+'-local';clipPendingSync=null;}
+      notify(error.message || 'Profile sync is unavailable.');
+      scheduleCloudSync(retryDelay,false);retryDelay=Math.min(60000,retryDelay*2);
     }
   } finally {
-    syncing = false;
-    if (account?.id !== userID && dirtyReadings.size) scheduleCloudSync(0);
+    syncing=false;
+    if(generation!==accountGeneration && dirtyReadings.size)scheduleCloudSync(0);
   }
 }
 
 async function savedAsset(key) {
-  const userID = account?.id;
-  let blob = await localAsset(key);
-  if (!blob && userID && account?.id === userID) {
-    blob = await cloud.downloadAsset(userID, key);
-    await putAsset(`account:${userID}:asset:${key}`, blob);
-  }
+  const userID=account?.id,guard=accountGuard(),cacheKey=assetCacheKey(key);
+  let blob=await getAsset(cacheKey);guard();
+  if(!blob && userID){blob=await cloud.downloadAsset(userID,key);guard();await putAsset(cacheKey,blob);guard();}
   return blob;
 }
-
 async function savedBook(id) {
-  const userID = account?.id;
-  let file = await localBook(id);
-  if (!file && userID && account?.id === userID) {
-    file = await cloud.downloadBook(userID, id);
-    await putBook(`account:${userID}:book:${id}`, file);
-  }
+  const userID=account?.id,guard=accountGuard(),cacheKey=bookCacheKey(id);
+  let file=await getBook(cacheKey);guard();
+  if(!file && userID){file=await cloud.downloadBook(userID,id);guard();await putBook(cacheKey,file);guard();}
   return file;
 }
 
-async function loadProfile(userID, generation) {
-  setCloudStatus('Loading your profile…');
+async function loadProfile(userID,generation,background=false) {
+  if(!background)setCloudStatus('Loading your profile…');
+  const guard=accountGuard(generation);
   try {
-    const rows = await cloud.readings();
-    if (account?.id !== userID || generation !== accountGeneration) return;
-    const remoteIDs = new Set();
-    for (const row of rows) {
-      const data = row.data;
-      if (!data?.item || data.item.id !== row.reading_id) continue;
-      remoteIDs.add(row.reading_id);
-      if (dirtyReadings.has(row.reading_id)) continue;
-      const position = store.readings.findIndex((item) => item.id === row.reading_id);
-      if (position >= 0) store.readings[position] = data.item;
-      else store.readings.unshift(data.item);
-      store.marks = store.marks.filter((mark) => mark.readingID !== row.reading_id).concat(data.marks || []);
-      store.progress[row.reading_id] = data.progress || 0;
-      store.articleNotes[row.reading_id] = data.articleNote || '';
-      if (data.snapshot) await putSnapshot(`account:${userID}:snapshot:${row.reading_id}`, data.snapshot);
-      if (account?.id !== userID || generation !== accountGeneration) return;
+    const rows=await cloud.readings();guard();
+    for(const row of rows) {
+      const data=row.data;
+      if(!data?.item || data.item.id!==row.reading_id)continue;
+      if(dirtyReadings.has(row.reading_id) || (background && row.reading_id===readerID && (openNoteID || $('#article-note-text'))))continue;
+      if(data.snapshot){await putSnapshot(`account:${userID}:snapshot:${row.reading_id}`,data.snapshot);guard();searchSnapshots.set(row.reading_id,data.snapshot);}
+      // An edit can arrive while the snapshot is written. Never replace that edit.
+      if(dirtyReadings.has(row.reading_id))continue;
+      const position=store.readings.findIndex(item=>item.id===row.reading_id);
+      if(position>=0)store.readings[position]=data.item;else store.readings.unshift(data.item);
+      store.marks=store.marks.filter(mark=>mark.readingID!==row.reading_id).concat(data.marks || []);
+      store.progress[row.reading_id]=data.progress || 0;store.articleNotes[row.reading_id]=data.articleNote || '';
+      if(Number.isSafeInteger(row.revision))revisions.set(row.reading_id,row.revision);
+      for(const key of [...(data.snapshot?.blocks || []).map(block=>block.assetKey),data.item.coverAssetKey].filter(Boolean))uploadedAssets.add(key);
+      if(data.item.kind==='book')uploadedAssets.add(row.reading_id+':book');
     }
-    store.readings = store.readings.filter((item) => item.source === 'Kornu sample' || remoteIDs.has(item.id) || dirtyReadings.has(item.id));
-    profileLoading = false;
-    persistStore();
-    render();
-    preloadCovers();
-    if (dirtyReadings.size) scheduleCloudSync(0);
-    else setCloudStatus('Saved to your profile');
-  } catch (error) {
-    if (account?.id === userID) {
-      profileLoading = false;
-      setCloudStatus('Saved here; cloud sync paused');
-      notify(error.message || 'Your profile could not be loaded.');
-      render();
-    }
+    profileLoading=false;persistStore();persistUploaded();mutationVersion++;
+    if(!background || (!openNoteID && !$('#article-note-text'))){render();preloadCovers();}
+    if(dirtyReadings.size)scheduleCloudSync(0);else if(!localSaveFailed)setCloudStatus('Saved to your profile');
+  } catch(error) {
+    if(generation===accountGeneration){profileLoading=false;if(!localSaveFailed)setCloudStatus('Saved on this device · sync paused');if(!background){notify(error.message || 'Your profile could not be loaded.');render();}}
   }
+}
+
+async function refreshProfile() {
+  if(!account || refreshing || document.visibilityState==='hidden' || transferBusy)return;
+  refreshing=true;
+  try {await flushCloudSync();if(account)await loadProfile(account.id,accountGeneration,true);}
+  finally {refreshing=false;}
 }
 
 function switchAccount(user) {
@@ -381,6 +395,7 @@ function switchAccount(user) {
   clearTimeout(syncTimer);
   for (const url of assetURLs.values()) URL.revokeObjectURL(url);
   assetURLs.clear();
+  closeModal();
   account = user;
   profileLoading = Boolean(user);
   convertedMark = removedMark = null;
@@ -389,6 +404,11 @@ function switchAccount(user) {
   dirtyReadings = user ? loadSet(dirtyStoreKey(user.id)) : new Set();
   uploadedAssets = user ? loadSet(uploadedStoreKey(user.id)) : new Set();
   changeVersions.clear();
+  revisions=new Map(Object.entries(store._sync?.revisions || {}));
+  for(const id of store._sync?.pending || [])dirtyReadings.add(id);
+  localSaveFailed=false;retryDelay=2000;collection='active';collectionUndo=null;pendingRestore=null;pendingSearchHit=null;
+  search='';filter='all';searchSnapshots.clear();indexingIDs.clear();indexingErrors.clear();snapshotErrors.clear();loadingSnapshots.clear();mutationVersion++;
+  libraryJourney=null;routedFromLibrary=false;lastRenderedView=null;warmingReadings.clear();
   cloudStatus = user ? 'Loading your profile…' : 'Saved in this browser';
   if (!user && pendingClipURL) document.documentElement.dataset.kornuClipState = 'auth-required';
   if (!initialAccountLoad || !user) { view = 'library'; readerID = null; }
@@ -422,92 +442,115 @@ function accountModal() {
     showModal(`<div class="modal-overline">KORNU ACCOUNT</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Take your readings with you.</h2><p>Sign in to save articles, images, highlights, notes, and reading progress to your private profile.</p><div class="modal-actions"><button class="outline-button" data-action="close-modal">Not now</button><button class="primary-button" data-action="sign-in-google">Continue with Google ${icon('arrow', 16)}</button></div><div class="modal-footnote">Your current browser library stays here until you choose to copy it into your profile.</div>`);
     return;
   }
-  const saved = visibleReadings().filter((item) => item.source !== 'Kornu sample').length;
-  const marks = store.marks.length;
+  const savedIDs = new Set(visibleReadings().map(item => item.id));
+  const saved = savedIDs.size;
+  const marks = store.marks.filter(mark => savedIDs.has(mark.readingID) && !(mark.id === draftNoteID && !mark.note?.trim())).length;
   showModal(`<div class="modal-overline">KORNU PROFILE</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><div class="profile-identity"><span class="account-avatar profile-avatar" aria-hidden="true">${esc(profileInitials())}</span><div><h2>${esc(profileName())}</h2><p>${esc(account.email || '')}</p></div></div><div class="profile-save-state"><span class="profile-state-dot"></span><span data-cloud-status>${esc(cloudStatus)}</span></div><div class="profile-stats"><div><strong>${saved}</strong><span>Saved article${saved === 1 ? '' : 's'}</span></div><div><strong>${marks}</strong><span>Mark${marks === 1 ? '' : 's'} & notes</span></div></div>${hasGuestLibrary() ? `<button class="profile-import" data-action="copy-browser-library">Copy this browser's library into my profile ${icon('arrow', 16)}</button>` : ''}<div class="profile-footer"><button data-action="sign-out">Sign out</button><button class="primary-button" data-action="close-modal">Done</button></div>`);
 }
 
 async function copyBrowserLibrary() {
-  if (!account) return;
-  const profileID = account.id;
-  const guest = readStore(STORE_KEY);
-  const changed = new Set();
-  const existing = new Set(store.readings.map((item) => item.id));
-  for (const item of guest.readings) {
-    if (!existing.has(item.id)) { store.readings.push(item); existing.add(item.id); changed.add(item.id); }
-  }
-  const markIDs = new Set(store.marks.map((mark) => mark.id));
-  for (const mark of guest.marks) {
-    if (existing.has(mark.readingID) && !markIDs.has(mark.id)) { store.marks.push(mark); markIDs.add(mark.id); changed.add(mark.readingID); }
-  }
-  for (const [id, note] of Object.entries(guest.articleNotes || {})) {
-    if (existing.has(id) && note && !store.articleNotes[id]) { store.articleNotes[id] = note; changed.add(id); }
-  }
-  for (const [id, progress] of Object.entries(guest.progress || {})) {
-    if (existing.has(id) && progress > (store.progress[id] || 0)) { store.progress[id] = progress; changed.add(id); }
-  }
-  persistStore();
-  for (const id of changed) {
-    dirtyReadings.add(id);
-    changeVersions.set(id, (changeVersions.get(id) || 0) + 1);
-  }
-  persistPending();
+  if(!account || transferBusy)return;
+  transferBusy=true;const generation=accountGeneration,guard=accountGuard(generation),version=mutationVersion;
   try {
-    for (const id of changed) {
-      const guestItem = guest.readings.find((item) => item.id === id);
-      if (guestItem?.kind === 'book') {
-        const file = await getBook(id);
-        if (file) await putBook(`account:${profileID}:book:${id}`, file);
-        if (guestItem.coverAssetKey) {
-          const cover = await getAsset(guestItem.coverAssetKey);
-          if (cover) await putAsset(`account:${profileID}:asset:${guestItem.coverAssetKey}`, cover);
-        }
-      }
-      const snapshot = await getSnapshot(id);
-      if (!snapshot) continue;
-      await putSnapshot(`account:${profileID}:snapshot:${id}`, snapshot);
-      for (const key of [...new Set((snapshot.blocks || []).map((block) => block.assetKey).filter(Boolean))]) {
-        const blob = await getAsset(key);
-        if (blob) await putAsset(`account:${profileID}:asset:${key}`, blob);
-      }
-    }
-  } catch (error) { notify(error.message || 'This browser copy could not be prepared.'); return; }
-  if (account?.id !== profileID) return;
-  closeModal(); render();
-  if (changed.size) scheduleCloudSync(0);
-  notify(changed.size ? 'Copying your browser library to your profile…' : 'Your profile already has these readings.');
+    const guest=readStore(STORE_KEY);
+    const incoming=await createBackup(guest,{snapshot:getSnapshot,asset:getAsset,book:getBook,guard});guard();
+    const current=await archiveCurrent({tolerateMissing:true});guard();
+    const plan=await planRestore(validateBackup(incoming,safeRestoreHTML),current);guard();
+    await installCopies(plan.entries,generation,version);guard();closeModal();render();scheduleCloudSync(0);notify(`${plan.entries.length} readings copied. Existing work preserved.`);
+  } catch(error){if(generation===accountGeneration)notify(error.message || 'The browser library could not be copied.');}
+  finally{transferBusy=false;}
 }
 
 function searchBar(placeholder = 'Search your readings') {
   return `<label class="search-field">${icon('search', 18)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"></label>`;
 }
 
-function readingRow(item, index = 0) {
-  const progress = store.progress[item.id] || 0;
-  const count = marksFor(item.id).length;
-  const status = item.status === 'ready' ? progress >= 100 ? 'Finished' : progress > 0 ? 'In progress' : 'Not started' : item.status === 'preparing' ? 'Preparing…' : 'Needs review';
-  return `<button class="reading-row ${item.id === readerID ? 'selected' : ''}" data-open="${esc(item.id)}"><span class="row-thumbnail" aria-hidden="true">${featureSource(item) ? `<img src="${esc(featureSource(item))}" alt="" loading="lazy">` : icon('book',21)}</span><span class="row-main"><strong>${esc(item.title)}</strong><span class="row-source">${esc(item.source)}<span class="row-reading-time">${minutes(item)} min read</span></span><span class="row-detail">${esc(item.subtitle || 'Saved to your reading space')}</span></span><span class="row-meta"><span class="status-pill">${status}</span>${count ? `<small>${count} mark${count === 1 ? '' : 's'}</small>` : ''}</span><span class="row-arrow">${icon('arrow', 19)}</span></button>`;
+const libraryHits = new Map();
+function readingRow(item) {
+  const progress=store.progress[item.id] || 0,count=marksFor(item.id).length;
+  const status=item.status==='ready' ? progress>=100?'Finished':progress>0?'In progress':'Not started' : item.status==='preparing'?'Preparing…':'Needs review';
+  const hit=search.trim() && libraryHits.get(item.id);
+  return `<div class="reading-row-wrap"><button class="reading-row ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="row-thumbnail" aria-hidden="true">${featureSource(item)?`<img src="${esc(featureSource(item))}" alt="" loading="lazy">`:icon('book',21)}</span><span class="row-main"><strong>${esc(item.title)}</strong><span class="row-source">${esc(item.source)}<span class="row-reading-time">${minutes(item)} min read</span></span><span class="row-detail ${hit?'search-snippet':''}">${esc(hit?.text || item.subtitle || 'Saved to your reading space')}</span>${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="row-meta"><span class="status-pill">${status}</span>${count?`<small>${count} mark${count===1?'':'s'}</small>`:''}</span><span class="row-arrow">${icon('arrow',19)}</span></button><button class="reading-options" data-reading-options="${esc(item.id)}" aria-label="Options for ${esc(item.title)}">${icon('dots',18)}</button></div>`;
 }
-
-function abstractCover() {
-  return `<span class="continue-art" aria-hidden="true">${icon('book',28)}</span>`;
-}
+function abstractCover() {return `<span class="continue-art" aria-hidden="true">${icon('book',28)}</span>`;}
 
 function libraryPanel() {
-  const ready = visibleReadings().filter((item) => item.status === 'ready');
-  const filtered = ready.filter((item) => {
-    const matches = `${item.title} ${item.source} ${item.subtitle}`.toLowerCase().includes(search.toLowerCase());
-    const progress = store.progress[item.id] || 0;
-    return matches && (filter === 'all' || (filter === 'unread' && progress === 0) || (filter === 'reading' && progress > 0 && progress < 100) || (filter === 'finished' && progress >= 100));
+  libraryHits.clear();
+  const readings=store.readings.filter(item=>item.kind!=='book' && collectionOf(item)===collection);
+  const ready=readings.filter(item=>item.status==='ready' || collection!=='active' || search.trim());
+  const filtered=ready.filter(item=>{
+    const match=findReading(item,marksFor(item.id),store.articleNotes[item.id],searchSnapshots.get(item.id),search);
+    if(!match)return false;
+    libraryHits.set(item.id,match);
+    const progress=store.progress[item.id] || 0;
+    return filter==='all' || (filter==='unread' && progress===0) || (filter==='reading' && progress>0 && progress<100) || (filter==='finished' && progress>=100);
+  }).sort((a,b)=>(libraryHits.get(b.id)?.score || 0)-(libraryHits.get(a.id)?.score || 0));
+  const featured=collection==='active' && !search.trim() && filter==='all' && (ready.find(item=>item.id===readerID && store.progress[item.id]>0 && store.progress[item.id]<100) || ready.find(item=>store.progress[item.id]>0 && store.progress[item.id]<100));
+  const title={active:'Library',archive:'Archive',trash:'Trash'}[collection];
+  const description=collection==='trash'?'Readings stay here until you restore them.':collection==='archive'?'Put away, with your thoughts intact.':`${ready.length} saved article${ready.length===1?'':'s'}.`;
+  const intro=`<div class="page-heading"><div><div class="library-personal-label">${esc(profileName())}'s reading space</div><h1>${title}</h1><p>${description}</p></div><button class="primary-button library-add" data-action="add">${icon('plus',17)} Add a link</button></div>`;
+  const collectionControl=`<label class="status-filter collection-filter">Show <select id="library-collection" aria-label="Library collection">${[['active','Active'],['archive','Archive'],['trash','Trash']].map(([key,label])=>`<option value="${key}" ${collection===key?'selected':''}>${label}</option>`).join('')}</select></label>`;
+  const feature=featured?`<section class="continue-section"><button class="continue-reading" data-open="${esc(featured.id)}">${featureSource(featured)?`<img class="continue-cover" src="${esc(featureSource(featured))}" alt="" loading="lazy">`:abstractCover()}<span class="continue-copy"><strong>${esc(featured.title)}</strong><span class="continue-source">${esc(featured.source)}</span><span class="continue-progress"><span class="progress-track"><span style="width:${store.progress[featured.id]}%"></span></span><span>${store.progress[featured.id]}% read</span></span></span></button></section>`:'';
+  const filters=`<label class="status-filter">Status <select id="status-filter" aria-label="Filter by reading status">${[['all','All'],['unread','Not started'],['reading','In progress'],['finished','Finished']].map(([key,label])=>`<option value="${key}" ${filter===key?'selected':''}>${label}</option>`).join('')}</select></label>`;
+  const others=featured?filtered.filter(item=>item.id!==featured.id):filtered;
+  const indexStatus=search.trim() && indexingIDs.size?`<p class="library-search-status" role="status">Searching saved article text… ${indexingIDs.size} remaining.</p>`:search.trim() && indexingErrors.size?`<p class="library-search-status" role="status">Some article text is unavailable on this device. <button data-action="retry-search">Try again</button></p>`:'';
+  const list=others.length?others.map(readingRow).join(''):`<div class="empty"><strong>${search.trim()?(indexingIDs.size?'Searching your library…':indexingErrors.size?'No matches in available readings.':'No matches.'):'Nothing here yet.'}</strong><p>${search.trim()?'Try another search.':collection==='active'?'Add an article link to start reading.':collection==='archive'?'Archive a reading from its options menu.':'Readings you move to Trash will appear here.'}</p></div>`;
+  return `<div class="content-wrap">${intro}${feature}${searchBar('Search your library…')}${indexStatus}<section class="list-section"><div class="section-heading"><h2>${search.trim()?`${filtered.length} result${filtered.length===1?'':'s'}`:'Saved articles'}</h2><div class="library-list-controls">${collectionControl}${filters}</div></div><div class="reading-list">${list}</div></section></div>`;
+}
+
+function renderKeepingSearch() {
+  const field=$('#library-search'),focused=document.activeElement===field,caret=field?.selectionStart;
+  render();
+  if(focused){const next=$('#library-search');next?.focus({preventScroll:true});if(caret!==null)next?.setSelectionRange(caret,caret);}
+}
+async function indexLibrary() {
+  const generation=accountGeneration,guard=accountGuard(generation);
+  const pending=store.readings.filter(item=>item.kind!=='book' && item.snapshotStored && !searchSnapshots.has(item.id) && !indexingIDs.has(item.id) && !indexingErrors.has(item.id));
+  pending.forEach(item=>indexingIDs.add(item.id));
+  for(let at=0;at<pending.length;at+=8) {
+    await Promise.all(pending.slice(at,at+8).map(async item=>{
+      try {const snapshot=await localSnapshot(item.id);guard();if(!snapshot)throw new Error('Missing snapshot');searchSnapshots.set(item.id,snapshot);}
+      catch {if(generation===accountGeneration)indexingErrors.add(item.id);}
+      finally {if(generation===accountGeneration)indexingIDs.delete(item.id);}
+    }));
+    if(generation!==accountGeneration)return;
+    if(view==='library' && search.trim())renderKeepingSearch();
+  }
+}
+function readingOptions(id) {
+  const item=store.readings.find(item=>item.id===id);if(!item)return;
+  const state=collectionOf(item);
+  showModal(`<div class="modal-overline">READING OPTIONS</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>${esc(item.title)}</h2><div class="reading-action-list">${state==='trash'?`<button data-lifecycle="restore" data-reading-id="${esc(id)}">Restore reading</button>`:`<button data-lifecycle="${state==='archive'?'unarchive':'archive'}" data-reading-id="${esc(id)}">${state==='archive'?'Move to active library':'Archive reading'}</button><button data-export-reading="${esc(id)}">Export this reading’s notes</button><button data-lifecycle="trash" data-reading-id="${esc(id)}">Move to Trash</button>`}</div><p class="modal-footnote">${state==='trash'?'Restoring brings back the article and all its notes.':'Your article, notes, and reading position stay intact.'}</p>`);
+}
+function moveReading(id,action) {
+  const item=store.readings.find(item=>item.id===id);if(!item)return;
+  if(openNoteID)closePassageNote(false);
+  collectionUndo={id,archivedAt:item.archivedAt || null,trashedAt:item.trashedAt || null,generation:accountGeneration};
+  if(action==='archive')item.archivedAt=new Date().toISOString();
+  if(action==='unarchive')item.archivedAt=null;
+  if(action==='trash')item.trashedAt=new Date().toISOString();
+  if(action==='restore')item.trashedAt=null;
+  save(id);closeModal();
+  if(action==='trash' && view==='reader'){view='library';readerID=null;history.replaceState(null,'','#/library');}
+  render();notify(action==='trash'?'Moved to Trash.':action==='archive'?'Reading archived.':'Reading restored.');
+  $('#toast').insertAdjacentHTML('beforeend',' <button data-action="undo-collection">Undo</button>');
+}
+function openSearchReading(id) {
+  const item=store.readings.find(item=>item.id===id);if(!item)return;
+  pendingSearchHit={...libraryHits.get(id),readingID:id};route('reader',id);
+}
+function applySearchHit() {
+  const item=reading(),hit=pendingSearchHit;
+  if(!hit || hit.readingID!==item?.id || (item.snapshotStored && !item.paragraphs))return false;
+  pendingSearchHit=null;
+  requestAnimationFrame(()=>{
+    if(readerID!==idOfHit || view!=='reader')return;
+    if(hit.type==='mark') {jumpTo(hit.markID);const mark=store.marks.find(mark=>mark.id===hit.markID);if(mark?.kind==='note')openPassageNote(mark);}
+    else if(hit.type==='reading-note')articleNoteModal();
+    else if(Number.isInteger(hit.paragraphIndex)) {const target=$(`#reading-paper [data-paragraph="${hit.paragraphIndex}"] .article-paragraph`);if(target){target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView({behavior:'instant',block:'center'});target.classList.add('is-current-passage');}}
   });
-  const featured = ready.find((item) => item.id === readerID && store.progress[item.id] > 0 && store.progress[item.id] < 100)
-    || ready.find((item) => store.progress[item.id] > 0 && store.progress[item.id] < 100);
-  const intro = `<div class="page-heading"><div>${account ? `<div class="library-personal-label">${esc(profileName())}'s reading space</div>` : ''}<h1>Library</h1><p>${ready.length} saved article${ready.length === 1 ? '' : 's'}.</p></div><button class="primary-button library-add" data-action="add">${icon('plus', 17)} Add a link</button></div>`;
-  const feature = !search && filter === 'all' && featured ? `<section class="continue-section"><button class="continue-reading ${featured.id === readerID ? 'selected' : ''}" data-open="${esc(featured.id)}">${featureSource(featured) ? `<img class="continue-cover" src="${esc(featureSource(featured))}" alt="" loading="lazy">` : abstractCover()}<span class="continue-copy"><strong>${esc(featured.title)}</strong><span class="continue-source">${esc(featured.source)}</span><span class="continue-progress"><span class="progress-track"><span style="width:${Math.max(0, Math.min(100, store.progress[featured.id] || 0))}%"></span></span><span>${store.progress[featured.id]}% read</span></span></span></button></section>` : '';
-  const filters = `<label class="status-filter">Status <select id="status-filter" aria-label="Filter by reading status"><option value="all" ${filter === 'all' ? 'selected' : ''}>All</option><option value="unread" ${filter === 'unread' ? 'selected' : ''}>Not started</option><option value="reading" ${filter === 'reading' ? 'selected' : ''}>In progress</option><option value="finished" ${filter === 'finished' ? 'selected' : ''}>Finished</option></select></label>`;
-  const otherReadings = feature ? filtered.filter((item) => item.id !== featured.id) : filtered;
-  const list = otherReadings.length ? otherReadings.map(readingRow).join('') : `<div class="empty"><strong>${search ? 'No matches.' : feature ? 'Nothing else saved yet.' : 'Nothing here yet.'}</strong><p>${search ? 'Try another search.' : 'Add an article link, or choose another filter.'}</p></div>`;
-  return `<div class="content-wrap">${intro}${feature}${searchBar('Search your library…')}<section class="list-section"><div class="section-heading"><h2>Saved articles</h2>${filters}</div><div class="reading-list">${list}</div></section></div>`;
+  const idOfHit=hit.readingID;
+  return true;
 }
 
 function libraryView() {
@@ -515,8 +558,8 @@ function libraryView() {
 }
 
 function inboxView() {
-  const pending = visibleReadings().filter((item) => item.status !== 'ready');
-  const recent = visibleReadings().filter((item) => item.status === 'ready').slice(0, 5);
+  const pending = activeReadings().filter((item) => item.status !== 'ready');
+  const recent = activeReadings().filter((item) => item.status === 'ready').slice(0, 5);
   return shell(`<div class="content-wrap"><div class="page-heading"><div><div class="eyebrow">CAPTURE STATUS</div><h1>Inbox</h1><p>Check readings that are still preparing or need another look.</p></div>${searchBar()}</div>
     ${pending.length ? `<section class="list-section"><div class="section-heading"><h2>Needs attention</h2><span class="count-label">${pending.length}</span></div><div class="reading-list">${pending.map(readingRow).join('')}</div></section>` : '<div class="inbox-clear">'+icon('check', 18)+'<span>All caught up. New readings will appear here.</span></div>'}
     <section class="list-section"><div class="section-heading"><h2>Recently saved</h2></div><div class="reading-list">${recent.filter((item) => `${item.title} ${item.source}`.toLowerCase().includes(search.toLowerCase())).map(readingRow).join('') || '<div class="empty">No readings match your search.</div>'}</div></section></div>`, 'Inbox');
@@ -526,13 +569,13 @@ function marksView() {
   const matching = store.marks.filter((mark) => {
     const item = visibleReadings().find((entry) => entry.id === mark.readingID);
     if (!item) return false;
-    return `${mark.quote} ${mark.note || ''} ${item?.title || ''}`.toLowerCase().includes(search.toLowerCase());
+    return matchesSearch(`${mark.quote} ${mark.note || ''} ${item?.title || ''}`,search);
   }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const results = matching.filter(mark => notebookKind === 'all' || mark.kind === notebookKind);
   const readingCount = new Set(matching.map(mark => mark.readingID)).size;
   const categories = [{kind:'all',label:'All passages'}, ...annotationKinds];
   const filters = `<nav class="notebook-filters" aria-label="Filter saved passages">${categories.map(({kind,label}) => `<button type="button" data-notebook-kind="${kind}" aria-pressed="${notebookKind === kind}"><span>${label}</span><span class="notebook-filter-count">${kind === 'all' ? matching.length : matching.filter(mark => mark.kind === kind).length}</span></button>`).join('')}</nav>`;
-  return shell(`<div class="content-wrap"><div class="page-heading"><div>${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}<div class="eyebrow">NOTEBOOK</div><h1>Marks & Notes</h1><p>${matching.length} saved passage${matching.length === 1 ? '' : 's'} across ${readingCount} reading${readingCount === 1 ? '' : 's'}.</p></div></div><div class="notebook-tools">${searchBar('Find a passage or thought')}${filters}</div>
+  return shell(`<div class="content-wrap"><div class="page-heading"><div>${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}<div class="eyebrow">NOTEBOOK</div><h1>Marks & Notes</h1><p>${matching.length} saved passage${matching.length === 1 ? '' : 's'} across ${readingCount} reading${readingCount === 1 ? '' : 's'}.</p></div><button class="plain-button notebook-export" data-action="export-notebook" ${results.length?'':'disabled'}>${icon('download',14)} Export</button></div><div class="notebook-tools">${searchBar('Find a passage or thought')}${filters}</div>
     <div class="marks-layout"><div class="marks-column"><div class="section-heading"><h2>${notebookKind === 'all' ? 'All passages' : annotationKinds.find(entry => entry.kind === notebookKind)?.label || 'Passages'}</h2><span class="count-label">${results.length}</span></div>${results.length ? results.map((mark) => {
       const item = store.readings.find((entry) => entry.id === mark.readingID);
       return `<button class="mark-result" data-mark-style="${esc(mark.kind)}" data-jump="${esc(mark.id)}"><span class="mark-kind"><span class="mark-kind-label">${icon(annotationKinds.find(entry => entry.kind === mark.kind)?.symbol || 'mark',15)}<span>${esc(markNames[mark.kind] || 'Mark')}</span></span><time datetime="${esc(mark.createdAt)}">${day(mark.createdAt)}</time></span><span class="mark-result-main"><span class="mark-source">${esc(item?.title || 'Reading')}<span>${esc(item?.source || '')}</span></span><strong>“${esc(mark.quote)}”</strong>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</span><span class="mark-result-arrow" aria-hidden="true">${icon('arrow', 18)}</span></button>`;
@@ -592,7 +635,7 @@ function articleParagraph(item, text, index) {
 }
 
 function passageNote(mark) {
-  const status = mark.id === draftNoteID && !mark.note?.trim() ? 'Start typing to save this note' : account ? 'Saved here; syncing if connected' : 'Saved in this browser';
+  const status = mark.id === draftNoteID && !mark.note?.trim() ? 'Start typing to save this note' : cloudStatus;
   return `<form class="passage-note" data-mark-ids="${esc(mark.id)}" data-note-id="${esc(mark.id)}" aria-label="Passage note">
     <div class="passage-note-top"><div class="editor-title">${icon('message-square-text',16)}<span>Passage note</span></div>
       <button type="button" data-close-note>${icon('check',14)} Done</button></div>
@@ -602,8 +645,8 @@ function passageNote(mark) {
     </section>
     <div class="note-writing-surface"><label for="passage-note-text">Your thought</label>
       <textarea id="passage-note-text" rows="6" placeholder="What does this bring to mind?">${esc(mark.note || '')}</textarea>
-      <div class="passage-note-foot"><span class="note-save-indicator">${icon('check',12)}<span class="passage-note-status" aria-live="polite">${status}</span></span>
-        <button type="button" data-delete-mark="${esc(mark.id)}" aria-label="Delete note" title="Delete note">${icon('trash-2',14)}</button></div>
+      <div class="passage-note-foot"><span class="note-save-indicator">${icon('check',12)}<span class="passage-note-status" ${mark.note?.trim()?'data-cloud-status':''} aria-live="polite">${esc(status)}</span></span>
+        <button type="button" data-copy-mark="${esc(mark.id)}">Copy</button><button type="button" data-delete-mark="${esc(mark.id)}" aria-label="Delete note" title="Delete note">${icon('trash-2',14)}</button></div>
     </div>
   </form>`;
 }
@@ -678,7 +721,7 @@ function readerNotes(item) {
   const visible = marks.filter(mark => readerNotesFilter === 'all' || (readerNotesFilter === 'notes' ? mark.kind === 'note' : mark.kind !== 'note'));
   return `<aside id="reader-annotations" class="workspace-context reader-aside ${showReaderMarks || active ? '' : 'reader-aside-hidden'}" aria-label="Notes and marks">
     <header><div><strong>Notes &amp; marks</strong><span class="context-count">${marks.length}</span></div><div class="desk-pane-actions">${active ? '' : `<button class="desk-add-note" data-action="add-paragraph-note">${icon('notebook-pen',14)} Add note</button>`}<button data-action="toggle-marks" aria-label="Close notes pane">${icon('close',16)}</button></div></header>
-    ${active ? passageNote(active) : `<div class="desk-note-filters" role="group" aria-label="Filter notes and marks">${[['all','All',marks.length],['notes','Notes',marks.filter(mark => mark.kind === 'note').length],['marks','Marks',marks.filter(mark => mark.kind !== 'note').length]].map(([id,label,count]) => `<button data-reader-filter="${id}" aria-pressed="${readerNotesFilter === id}">${label}<span>${count}</span></button>`).join('')}</div>
+    ${active ? passageNote(active) : `<div class="desk-note-filters" role="group" aria-label="Filter notes and marks">${[['all','All',marks.length],['notes','Notes',marks.filter(mark => mark.kind === 'note').length],['marks','Marks',marks.filter(mark => mark.kind !== 'note').length]].map(([id,label,count]) => `<button data-reader-filter="${id}" aria-pressed="${readerNotesFilter === id}">${label} <span>${count}</span></button>`).join('')}</div>
     <div class="context-list">${visible.map(mark => `<button class="context-note" data-mark-ids="${esc(mark.id)}" ${mark.id === activePassageID ? 'aria-current="true"' : ''} ${mark.kind === 'note' ? 'data-edit-note' : 'data-jump'}="${esc(mark.id)}"><span class="desk-note-meta"><span class="context-kind">${icon(mark.kind === 'note' ? 'message-square-text' : mark.kind === 'underline' ? 'underline' : 'highlighter',13)}${esc(markNames[mark.kind])}</span><span>Passage ${mark.paragraphIndex + 1}</span></span>${mark.note ? `<p>${esc(mark.note)}</p>` : ''}<blockquote>${esc(mark.quote)}</blockquote><span class="context-note-action">${icon(mark.kind === 'note' ? 'notebook-pen' : 'book',13)}${mark.kind === 'note' ? 'Edit note' : 'Show passage'}</span></button>`).join('') || '<div class="empty-context"><strong>No saved passages here yet.</strong><p>Select words to highlight, underline, or add a note.</p></div>'}</div>
     <footer class="desk-notes-footer"><button data-action="article-note">${store.articleNotes[item.id] ? 'Edit reading note' : 'Add a note about this reading'}</button><span data-cloud-status>${esc(cloudStatus)}</span></footer>`}</aside>`;
 }
@@ -769,15 +812,15 @@ function outlineButtons(item) {
 function integratedReader(item) {
   const sections = readingOutline(item);
   const count = marksFor(item.id).length;
-  return `<div class="product-reader ${focusReading ? 'is-focus-reading' : ''}" data-has-outline="${Boolean(sections.length)}" data-notes-open="${showReaderMarks}" data-text-size="${readerTextSize}">
-    <header class="workspace-topbar"><div class="desk-document-title"><button class="reader-brand" data-route="library" aria-label="Back to library"><img src="/wordmark.svg" alt="Kornu"></button><span class="desk-header-divider"></span><span>${esc(item.title)}</span></div>
-      <nav class="workspace-top-actions" aria-label="Reading actions"><button data-action="reader-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog">${icon('settings',17)}</button><button data-route="marks" class="desk-notebook-link">${icon('notebook-pen',15)}<span>Notebook</span></button><button class="reader-focus" data-action="focus-reading" aria-pressed="${focusReading}">${icon('book',15)}<span>Focus</span></button><button data-action="toggle-marks" aria-label="Notes and marks" aria-expanded="${showReaderMarks}" aria-controls="reader-annotations">${icon('panel-right',16)}<span class="reader-notes-label">Notes</span><span class="desk-total">${count}</span></button><details class="reader-more"><summary aria-label="More reading actions">${icon('dots',18)}</summary><div class="more-panel"><button data-route="library">Library</button><button data-route="inbox">Inbox</button><button data-action="add">Add a link</button><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original</a><button data-retry="${esc(item.id)}">Recapture article</button><button data-action="account">Profile and sync</button><button data-action="backup">Export backup</button></div></details></nav>
+  return `<div class="app-shell workspace-design product-reader journey-reader ${focusReading ? 'is-focus-reading' : ''}" data-has-outline="${Boolean(sections.length)}" data-notes-open="${showReaderMarks}" data-text-size="${readerTextSize}">
+    ${workspaceSidebar(item,true)}
+    <header class="topbar workspace-topbar"><div class="breadcrumb desk-document-title"><button class="reader-brand" data-route="library" aria-label="Back to library"><img src="/wordmark.svg" alt="Kornu"></button><button class="reader-library-link" data-route="library">${icon("book",15)}<span>Library</span></button>${icon("chevron-right",14)}<span>${esc(item.title)}</span></div>
+      <nav class="workspace-top-actions" aria-label="Reading actions"><button data-action="reader-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog">${icon('settings',17)}</button><button data-route="marks" class="desk-notebook-link" aria-label="Notebook">${icon('notebook-pen',15)}<span>Notebook</span></button><button class="reader-focus" data-action="focus-reading" aria-pressed="${focusReading}">${icon('book',15)}<span>Focus</span></button><button data-action="toggle-marks" aria-label="Notes and marks" aria-expanded="${showReaderMarks}" aria-controls="reader-annotations">${icon('panel-right',16)}<span class="reader-notes-label">Notes</span><span class="desk-total">${count}</span></button><details class="reader-more"><summary aria-label="More reading actions">${icon('dots',18)}</summary><div class="more-panel"><button data-route="library">Library</button><button data-route="inbox">Inbox</button><button data-action="add">Add a link</button><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original</a><button data-retry="${esc(item.id)}">Recapture article</button><button data-action="account">Profile and sync</button><button data-reading-options="${esc(item.id)}">Reading options</button><button data-export-reading="${esc(item.id)}">Export this reading’s notes</button><button data-action="retry-sync">Retry sync</button><button data-action="backup">Export backup</button></div></details></nav>
     </header>
-    <aside class="workspace-sidebar" ${sections.length ? '' : 'hidden'}><p class="desk-nav-label">IN THIS READING</p><nav aria-label="Article sections">${outlineButtons(item)}</nav></aside>
     <div class="desk-reading-toolbar"><div class="desk-toolbar-nav">${sections.length ? `<button data-action="reader-contents" aria-label="In this reading" aria-haspopup="dialog" class="reader-contents-button">${icon('book',15)}<span>In this reading</span></button>` : ''}<button data-action="resume-reading" ${returnToReading?.readingID === item.id ? '' : 'hidden'}>${icon('back',14)}<span>Previous position</span></button></div><label for="reader-type-size"><span>Text size</span><select id="reader-type-size" aria-label="Text size"><option value="standard" ${readerTextSize === 'standard' ? 'selected' : ''}>Standard</option><option value="large" ${readerTextSize === 'large' ? 'selected' : ''}>Large</option><option value="larger" ${readerTextSize === 'larger' ? 'selected' : ''}>Larger</option></select></label></div>
     <main class="sheet" id="reading-paper" tabindex="0" aria-label="Article reading area"><header class="article-head"><div class="desk-publication"><span>${esc(item.source)}</span><span>${minutes(item)} min read</span></div><h1>${esc(item.title)}</h1>${item.byline ? `<p class="article-byline">By ${esc(item.byline)}</p>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}<p class="reader-tip">Select words to highlight or add a note.</p></header>
     ${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><button data-retry="${esc(item.id)}">Retry capture</button></div>` : ''}
-    <article class="article-body">${item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : item.paragraphs.map((text,index) => articleParagraph(item,text,index)).join('')}</article><div class="article-end"><p>You reached the end of this reading.</p><button data-action="finish">${store.progress[item.id] === 100 ? 'Finished' : 'Mark as finished'} ${icon('check',15)}</button></div></main>
+    <article class="article-body" ${!item.paragraphs ? 'aria-busy="true"' : ''}>${!item.paragraphs ? '<p class="reader-loading" role="status">Opening saved text…</p>' : item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : (item.paragraphs || []).map((text,index) => articleParagraph(item,text,index)).join('')}</article><div class="article-end" ${!item.paragraphs ? 'hidden' : ''}><p>You reached the end of this reading.</p><button data-action="finish">${store.progress[item.id] === 100 ? 'Finished' : 'Mark as finished'} ${icon('check',15)}</button></div></main>
     ${readerNotes(item)}<div class="reader-backdrop" data-action="dismiss-reader-pane" hidden></div></div>`;
 }
 
@@ -840,7 +883,7 @@ function showMarkActions(ids, target) {
   const menu = $('#selection-menu');
   menu.dataset.mode = marks.length > 1 ? 'choose' : 'actions';
   menu.innerHTML = marks.length > 1 ? marks.map(mark => `<button data-pick-mark="${esc(mark.id)}"><small>${esc(markNames[mark.kind])}</small><span>${esc(mark.quote)}</span></button>`).join('') :
-    `${defineButton(marks[0].quote)}<button data-edit-note="${esc(marks[0].id)}">${icon('message-square-text',15)} Add note</button><button data-delete-mark="${esc(marks[0].id)}">${icon('trash-2',15)} Remove ${esc(markNames[marks[0].kind].toLowerCase())}</button>`;
+    `${defineButton(marks[0].quote)}<button data-copy-mark="${esc(marks[0].id)}">Copy quote and note</button><button data-edit-note="${esc(marks[0].id)}">${icon('message-square-text',15)} Add note</button><button data-delete-mark="${esc(marks[0].id)}">${icon('trash-2',15)} Remove ${esc(markNames[marks[0].kind].toLowerCase())}</button>`;
   menu.hidden = false;
   const rect = target.getBoundingClientRect(), bounds = menu.getBoundingClientRect();
   menu.style.left = Math.max(8,Math.min(innerWidth - bounds.width - 8,rect.left)) + 'px';
@@ -854,6 +897,7 @@ function settingsDialog() {
 }
 
 function readerView() {
+  if(reading()?.trashedAt)return shell(`<div class="content-wrap"><div class="empty"><h1>This reading is in Trash.</h1><p>Restore it to read it and revisit your notes.</p><button class="primary-button" data-lifecycle="restore" data-reading-id="${esc(readerID)}">Restore reading</button><button class="outline-button" data-route="library">Back to library</button></div></div>`,'Trash');
   const item = reading();
   if (!item) return libraryView();
   if (item.status === 'preparing') {
@@ -863,8 +907,8 @@ function readerView() {
     return shell(`<div class="content-wrap"><div class="reader-back"><button class="back-button" data-route="inbox">${icon('back', 16)} Back to Inbox</button></div><div class="review-screen"><div class="eyebrow">NEEDS REVIEW</div><h1>${esc(item.title)}</h1><p>${esc(item.issue || 'Kornu could not prepare this link.')}</p><div class="review-actions"><button class="primary-button" data-retry="${esc(item.id)}">Try again</button><a class="outline-button" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original ${icon('external', 16)}</a></div></div></div>`, 'Review', 'Inbox');
   }
   if (item.kind === 'book') return bookReaderView(item);
-  if (item.snapshotStored && !item.blocks) {
-    return shell('<div class="content-wrap"><div class="review-screen"><div class="eyebrow">OPENING READING</div><h1>Preparing your copy.</h1><p>Loading the article and its saved images from this browser.</p></div></div>', item.title, 'Library');
+  if (item.snapshotStored && !item.blocks && snapshotErrors.has(item.id)) {
+    return shell(`<div class="content-wrap"><div class="review-screen" role="status"><div class="eyebrow">SAVED COPY UNAVAILABLE</div><h1>Could not open this copy.</h1><p>${esc(snapshotErrors.get(item.id))}</p><button class="primary-button" data-action="retry-reading">Try again</button></div></div>`,item.title);
   }
   return integratedReader(item);
 
@@ -879,33 +923,41 @@ function positionMarkers() {
 }
 
 async function hydrateReading(id) {
-  if (loadingSnapshots.has(id)) return;
+  if(loadingSnapshots.has(id))return;
   loadingSnapshots.add(id);
-  const item = store.readings.find((entry) => entry.id === id);
-  const generation = accountGeneration;
+  const item=store.readings.find(entry=>entry.id===id),generation=accountGeneration,guard=accountGuard(generation),userID=account?.id;
+  let assetsChanged=false;
   try {
-    const snapshot = await localSnapshot(id);
-    if (generation !== accountGeneration) return;
-    if (!snapshot) throw new Error('The saved reading copy is missing from this browser.');
-    item.paragraphs = snapshot.paragraphs;
-    item.blocks = snapshot.blocks;
-    item.images = snapshot.images;
-    const keys = [...new Set(snapshot.blocks.map((block) => block.assetKey).filter(Boolean))];
-    await Promise.all(keys.map(async (key) => {
-      if (assetURLs.has(key)) return;
-      const blob = await savedAsset(key);
-      if (blob && generation === accountGeneration) assetURLs.set(key, URL.createObjectURL(blob));
+    const hadText=Boolean(item.paragraphs && item.blocks);
+    let snapshot=await (searchSnapshots.get(id) || localSnapshot(id));guard();
+    if(!snapshot && userID){const rows=await cloud.readings();guard();snapshot=rows.find(row=>row.reading_id===id)?.data?.snapshot;if(snapshot){await putSnapshot(`account:${userID}:snapshot:${id}`,snapshot);guard();}}
+    if(!snapshot)throw new Error('The article text is unavailable on this device. Reconnect and try again. Your notes remain saved.');
+    searchSnapshots.set(id,snapshot);snapshotErrors.delete(id);
+    item.paragraphs=snapshot.paragraphs;item.blocks=snapshot.blocks || [];item.images=snapshot.images || [];
+    // Text and the search destination become available before saved images finish loading.
+    if(!hadText && view==='reader' && readerID===id)render();
+    const keys=[...new Set(item.blocks.map(block=>block.assetKey).filter(Boolean))];
+    await Promise.all(keys.map(async key=>{
+      if(assetURLs.has(key))return;
+      try{const blob=await savedAsset(key);guard();if(blob){assetURLs.set(key,URL.createObjectURL(blob));assetsChanged=true;}}
+      catch{/* A failed image keeps its placeholder; it never discards the saved text. */}
     }));
-  } catch (error) {
-    item.status = 'needsReview';
-    item.snapshotStored = false;
-    item.issue = error.message || 'The saved copy could not be opened.';
-    save();
-  } finally {
-    loadingSnapshots.delete(id);
-    if (generation === accountGeneration && view === 'reader' && readerID === id) render();
-  }
+  } catch(error){if(generation===accountGeneration)snapshotErrors.set(id,error.message || 'Could not load the saved copy.');}
+  finally{if(generation===accountGeneration){loadingSnapshots.delete(id);if((assetsChanged || snapshotErrors.has(id)) && view==='reader' && readerID===id && !openNoteID)render();}}
 }
+
+async function warmReadingTarget(event) {
+  const target=event.target.closest?.('[data-open],[data-search-open]');
+  const id=target?.dataset.open || target?.dataset.searchOpen;
+  const item=store.readings.find(item=>item.id===id);
+  if(!item?.snapshotStored || item.blocks || searchSnapshots.has(id) || warmingReadings.has(id))return;
+  const generation=accountGeneration;warmingReadings.add(id);
+  try {const snapshot=await localSnapshot(id);if(snapshot && generation===accountGeneration)searchSnapshots.set(id,snapshot);}
+  catch {/* Opening the reading reports unavailable saved text. */}
+  finally {if(generation===accountGeneration)warmingReadings.delete(id);}
+}
+document.addEventListener('pointerover',warmReadingTarget);
+document.addEventListener('focusin',warmReadingTarget);
 
 function render() {
   closeDefinition();
@@ -925,13 +977,17 @@ function render() {
     view = 'library'; readerID = null;
     if (location.hash !== '#/library') history.replaceState(null, '', '#/library');
   }
-  const sameReader = view === 'reader' && lastRenderedReader === readerID && Boolean($('#reading-paper'));
+  const sameReader = view === 'reader' && lastRenderedReader === readerID && Boolean($('#reading-paper')) && !$('#reading-paper .article-body[aria-busy=true]');
   const previousScroll = sameReader ? captureReaderPosition(readerScroller()) : null;
   const activeEditor = sameReader && document.activeElement?.id === 'passage-note-text' ? {
     start:document.activeElement.selectionStart, end:document.activeElement.selectionEnd
   } : null;
   const item = reading();
-  if (view === 'reader' && ['ready', 'needsReview'].includes(item?.status) && item.snapshotStored && !item.blocks && !loadingSnapshots.has(item.id)) hydrateReading(item.id);
+  if (view === 'reader' && !item?.trashedAt && ['ready', 'needsReview'].includes(item?.status) && item.snapshotStored && !item.blocks && !snapshotErrors.has(item.id) && !loadingSnapshots.has(item.id)) {
+    const cached=searchSnapshots.get(item.id);
+    if(cached){item.paragraphs=cached.paragraphs;item.blocks=cached.blocks || [];item.images=cached.images || [];}
+    hydrateReading(item.id);
+  }
   if (view === 'reader') $('#app').innerHTML = readerView();
   else if (view === 'inbox') $('#app').innerHTML = inboxView();
   else if (view === 'marks') $('#app').innerHTML = marksView();
@@ -955,11 +1011,21 @@ function render() {
     field?.setSelectionRange(activeEditor.start, activeEditor.end);
   });
   emphasizeMarks();
+  if(view==='library' && lastRenderedView!=='library' && libraryJourney) {
+    const generation=accountGeneration,journey=libraryJourney;
+    requestAnimationFrame(()=>{
+      if(view!=='library' || accountGeneration!==generation || bookMountToken!==token)return;
+      const origin=[...document.querySelectorAll('[data-open],[data-search-open]')].find(button=>(button.dataset.open || button.dataset.searchOpen)===journey.id);
+      origin?.focus({preventScroll:true});window.scrollTo({top:journey.y,behavior:'instant'});
+    });
+  }
+  lastRenderedView=view;
   lastRenderedReader = view === 'reader' ? readerID : null;
 }
 
 function restorePosition() {
-  const item = reading(), scroller = readerScroller();if (!item || !scroller) return;
+  const item = reading(), scroller = readerScroller();if (!item?.paragraphs || !scroller) return;
+  if(applySearchHit())return;
   const pending = sessionStorage.getItem('kornu.jump');
   if (pending) { sessionStorage.removeItem('kornu.jump');requestAnimationFrame(() => jumpTo(pending));return; }
   let position = readerPositions.get(item.id);
@@ -989,12 +1055,16 @@ function jumpTo(id) {
   }
 }
 
+let modalOrigin=null;
 function showModal(html) {
   closeDefinition();
-  $('#modal-root').innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
-  $('.modal input, .modal textarea')?.focus();
+  modalOrigin=document.activeElement;
+  $('#modal-root').innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true" tabindex="-1">${html}</div></div>`;
+  $('#app').inert=true;
+  const heading=$('.modal h2');if(heading){heading.id='modal-title';$('.modal').setAttribute('aria-labelledby','modal-title');}
+  ($('.modal input, .modal textarea') || $('.modal button') || $('.modal'))?.focus({preventScroll:true});
 }
-function closeModal() { $('#modal-root').innerHTML = ''; }
+function closeModal() { $('#modal-root').innerHTML = '';$('#app').inert=false;pendingRestore=null;if(modalOrigin?.isConnected)modalOrigin.focus({preventScroll:true});modalOrigin=null; }
 
 function addModal() {
   showModal(`<div class="modal-overline">ADD TO KORNU</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Bring a reading in.</h2><p>Save an article to read and mark up later.</p><form id="add-form"><label for="article-url">Article URL</label><input id="article-url" type="url" placeholder="https://example.com/article" required autofocus><div class="modal-actions"><button class="primary-button" type="submit">Save link ${icon('arrow', 16)}</button></div></form>`);
@@ -1135,7 +1205,8 @@ function addMark(kind) {
 }
 
 async function importLink(url, existingID = null, fromClip = false) {
-  if (existingID && (marksFor(existingID).length || store.articleNotes[existingID])) {
+  const generation=accountGeneration,guard=accountGuard(generation);
+  if (existingID && (store.readings.find(item=>item.id===existingID)?.snapshotStored || marksFor(existingID).length || store.articleNotes[existingID])) {
     existingID = null;
     notify('Making a new copy so your existing marks stay in place.');
   }
@@ -1148,7 +1219,7 @@ async function importLink(url, existingID = null, fromClip = false) {
   if (fromClip) document.documentElement.dataset.kornuClipState = 'capturing';
   try {
     const response = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
-    const data = await response.json();
+    const data = await response.json();guard();
     if (!response.ok) throw new Error(data.error || 'Import failed.');
     if (existingID && account) {
       for (const key of uploadedAssets) if (key.startsWith(`${item.id}:image:`)) uploadedAssets.delete(key);
@@ -1166,16 +1237,17 @@ async function importLink(url, existingID = null, fromClip = false) {
         try {
           const assetResponse = await fetch('/api/asset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: picture.url }) });
           if (!assetResponse.ok) throw new Error('Image unavailable.');
-          const blob = await assetResponse.blob();
-          await writeAsset(key, blob);
+          const blob = await assetResponse.blob();guard();
+          await writeAsset(key, blob);guard();
           picture.assetKey = key;
           assetURLs.set(key, URL.createObjectURL(blob));
           if (!coverAssetKey) coverAssetKey = key;
         } catch { failed++; }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(3, pictures.length) }, worker));
-    await writeSnapshot(item.id, { id: item.id, paragraphs: data.paragraphs, blocks, images: data.images, wordCount: data.wordCount });
+    await Promise.all(Array.from({ length: Math.min(3, pictures.length) }, worker));guard();
+    const snapshot={id:item.id,paragraphs:data.paragraphs,blocks,images:data.images,wordCount:data.wordCount};
+    await writeSnapshot(item.id,snapshot);guard();searchSnapshots.set(item.id,snapshot);
     const issue = [data.warning, failed ? `${failed} image${failed === 1 ? '' : 's'} could not be saved for offline reading.` : ''].filter(Boolean).join(' ');
     Object.assign(item, {
       title: data.title, source: data.source, subtitle: data.subtitle, byline: data.byline,
@@ -1184,7 +1256,7 @@ async function importLink(url, existingID = null, fromClip = false) {
       status: data.warning?.startsWith('Only an opening preview') ? 'needsReview' : 'ready', issue
     });
     notify(item.status === 'ready' ? `Reading saved${pictures.length ? ` with ${pictures.length - failed} images` : ''}.` : 'Only a preview was found.');
-  } catch (error) { item.status = 'needsReview'; item.issue = error.message || 'Import failed.'; notify('This link needs review.'); }
+  } catch (error) { if(generation!==accountGeneration)return;item.status = 'needsReview'; item.issue = error.message || 'Import failed.'; notify('This link needs review.'); }
   if (fromClip && item.status === 'ready') arrivingClipID = item.id;
   save(item.id); render();
   if (fromClip) {
@@ -1215,6 +1287,7 @@ function importPendingClip() {
   } catch { document.documentElement.dataset.kornuClipState = 'invalid'; notify('This clip does not contain a valid article link.'); return; }
   const existing = store.readings.find((item) => item.url === url.href && !item.id.startsWith('sample-'));
   if (existing) {
+    if(existing.trashedAt){document.documentElement.dataset.kornuClipState='review';document.documentElement.dataset.kornuClipReadingId=existing.id;document.documentElement.dataset.kornuClipIssue='This reading is in Trash. Restore it in Kornu.';readingOptions(existing.id);return;}
     route('reader', existing.id);
     document.documentElement.dataset.kornuClipReadingId = existing.id;
     document.documentElement.dataset.kornuClipIssue = existing.issue || '';
@@ -1236,8 +1309,10 @@ async function importBookFile(file) {
     const id = uid();
     const coverAssetKey = result.cover ? `${id}:image:0` : null;
     await writeBook(id, result.file);
+    if(generation!==accountGeneration)return;
     if (coverAssetKey) {
       await writeAsset(coverAssetKey, result.cover);
+      if(generation!==accountGeneration)return;
       assetURLs.set(coverAssetKey, URL.createObjectURL(result.cover));
     }
     if (generation !== accountGeneration) return;
@@ -1252,45 +1327,137 @@ async function importBookFile(file) {
     route('reader', id);
     notify(`${result.format} added to your library.`);
   } catch (error) {
+    if(generation!==accountGeneration)return;
     showModal(`<div class="modal-overline">BOOK IMPORT</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Could not open this file.</h2><p>${esc(error.message || 'This book could not be read.')}</p><div class="modal-actions"><button class="primary-button" data-action="add">Choose another reading</button></div>`);
   }
 }
 
+function downloadText(filename,text,type='text/plain') {
+  const blob=new Blob([text],{type}),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download=filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function copyMark(id) {
+  const mark=store.marks.find(mark=>mark.id===id),item=store.readings.find(item=>item.id===mark?.readingID);
+  if(!item)return;
+  const content=notesMarkdown([item],[mark],{});
+  try {await navigator.clipboard.writeText(content);notify('Quote and note copied.');}
+  catch {showModal(`<button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Copy your passage</h2><label for="copy-passage">Quote, thought, and source</label><textarea id="copy-passage" rows="10" readonly>${esc(content)}</textarea>`);$('#copy-passage')?.select();}
+}
+function exportNotes(id=null) {
+  const items=id?visibleReadings().filter(item=>item.id===id):visibleReadings();
+  const ids=new Set(items.map(item=>item.id));
+  const marks=persistedMarks().filter(mark=>ids.has(mark.readingID) && (id || ((notebookKind==='all' || mark.kind===notebookKind) && matchesSearch(`${mark.quote} ${mark.note || ''} ${items.find(item=>item.id===mark.readingID)?.title || ''}`,search))));
+  const selected=id?items:items.filter(item=>marks.some(mark=>mark.readingID===item.id));
+  if(!selected.length){notify('There are no notes to export.');return;}
+  downloadText(id?'kornu-reading-notes.md':'kornu-notebook.md',notesMarkdown(selected,marks,store.articleNotes),'text/markdown');
+}
+
+async function archiveCurrent({onlyID=null,tolerateMissing=false}={}) {
+  const guard=accountGuard(),captured=structuredClone(compactStore());
+  if(onlyID){captured.readings=captured.readings.filter(item=>item.id===onlyID);captured.marks=captured.marks.filter(mark=>mark.readingID===onlyID);}
+  const userID=account?.id;
+  let remoteRows;
+  return createBackup(captured,{
+    guard,tolerateMissing,
+    snapshot:async id=>{
+      const key=userID?`account:${userID}:snapshot:${id}`:id;
+      let snapshot=await getSnapshot(key);guard();
+      if(!snapshot && userID){remoteRows ||= await cloud.readings();guard();snapshot=remoteRows.find(row=>row.reading_id===id)?.data?.snapshot;if(snapshot){await putSnapshot(key,snapshot);guard();}}
+      return snapshot;
+    },asset:savedAsset,book:savedBook
+  });
+}
 async function backup() {
-  notify('Preparing your browser backup…');
+  if(transferBusy)return;
+  transferBusy=true;const generation=accountGeneration;
+  notify('Preparing a complete backup…');
   try {
-    const [allSnapshots, allAssets] = await Promise.all([getAllSnapshotEntries(), getAllAssets()]);
-    const readingIDs = new Set(store.readings.map((item) => item.id));
-    const snapshots = allSnapshots.filter((entry) => readingIDs.has(entry.snapshot.id) && entry.key === snapshotCacheKey(entry.snapshot.id)).map((entry) => entry.snapshot);
-    const assetKeys = new Set(snapshots.flatMap((entry) => entry.blocks || []).map((block) => block.assetKey).filter(Boolean));
-    await Promise.all([...assetKeys].map((key) => savedAsset(key)));
-    const freshAssets = account ? await getAllAssets() : allAssets;
-    const storedAssets = freshAssets.filter((entry) => assetKeys.has(entry.key.replace(`account:${account?.id}:asset:`, '')) && entry.key === assetCacheKey(entry.key.replace(`account:${account?.id}:asset:`, ''))).map((entry) => ({ key: entry.key.replace(`account:${account?.id}:asset:`, ''), blob: entry.blob }));
-    const assets = await Promise.all(storedAssets.map(({ key, blob }) => new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve({ key, data: reader.result });
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    })));
-    const books = await Promise.all(store.readings.filter((item) => item.kind === 'book').map(async (item) => {
-      const file = await savedBook(item.id);
-      if (!file) throw new Error('A book file is missing.');
-      const data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      return { id: item.id, filename: item.filename, data };
-    }));
-    const archive = { version: 3, exportedAt: new Date().toISOString(), ...compactStore(), snapshots, assets, books };
-    const blob = new Blob([JSON.stringify(archive)], { type: 'application/json' });
-    const link = document.createElement('a'); link.href = URL.createObjectURL(blob);
-    link.download = `kornu-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    notify('Backup downloaded.');
-  } catch { notify('The backup could not be prepared.'); }
+    await profileLoadPromise;accountGuard(generation)();
+    const archive=await archiveCurrent();accountGuard(generation)();
+    downloadText(`kornu-backup-${new Date().toISOString().slice(0,10)}.json`,JSON.stringify(archive),'application/json');
+    notify('Complete backup downloaded.');
+  } catch(error){if(generation===accountGeneration)notify(error.message || 'The backup could not be prepared.');}
+  finally{transferBusy=false;}
+}
+function safeRestoreHTML(html,paragraph) {
+  const clean=sanitizeReadingHTML(html,document),template=document.createElement('template');template.innerHTML=clean;
+  return typeof paragraph==='string' && template.content.textContent!==paragraph?esc(paragraph):clean;
+}
+async function prepareRestore(file) {
+  if(!file || transferBusy)return;
+  transferBusy=true;const generation=accountGeneration,guard=accountGuard(generation);
+  try {
+    await profileLoadPromise;guard();
+    const version=mutationVersion;
+    if(file.size>MAX_BACKUP_BYTES)throw new Error('Choose a backup smaller than 250 MB.');
+    const raw=await file.text();guard();
+    let parsed;try{parsed=JSON.parse(raw);}catch{throw new Error('This file is not a readable JSON backup.');}
+    const incoming=validateBackup(parsed,safeRestoreHTML);
+    const current=await archiveCurrent({tolerateMissing:true});guard();
+    const plan=await planRestore(incoming,current);guard();
+    if(mutationVersion!==version)throw new Error('Your library changed while preparing the restore. Choose the backup again.');
+    pendingRestore={...plan,generation,version};
+    const {added,changed,identical}=plan.counts;
+    showModal(`<div class="modal-overline">RESTORE BACKUP</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Bring your readings back.</h2><p>Your existing readings and notes will stay intact.</p><dl class="restore-summary"><div><dt>New readings</dt><dd>${added}</dd></div><div><dt>Changed versions kept separately</dt><dd>${changed}</dd></div><div><dt>Identical readings skipped</dt><dd>${identical}</dd></div></dl><p>Restored readings will be saved to this profile. Archive and Trash states are preserved.</p><div class="modal-actions"><button class="outline-button" data-action="close-modal">Cancel</button><button class="primary-button" data-action="confirm-restore" ${plan.entries.length?'':'disabled'}>Restore ${plan.entries.length} reading${plan.entries.length===1?'':'s'}</button></div>`);
+  } catch(error){if(generation===accountGeneration){pendingRestore=null;showModal(`<button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Could not prepare this backup.</h2><p>${esc(error.message)}</p><p>Your library has not changed.</p>`);}}
+  finally{transferBusy=false;}
+}
+async function installCopies(entries,generation,version,ensureActive=()=>{}) {
+  const guard=accountGuard(generation),userID=account?.id;
+  if(!userID)throw new Error('Sign in before restoring readings.');
+  const prefix=`account:${userID}:`;
+  const staged=entries.map(entry=>({...entry,assets:entry.assets.map(asset=>({...asset,blob:decodeFile(asset.data)})),book:entry.book?{...entry.book,blob:decodeFile(entry.book.data,true)}:null}));
+  let installed=false;
+  try {
+    guard();ensureActive();await stageRestoreFiles(staged,prefix);guard();ensureActive();
+    if(mutationVersion!==version)throw new Error('Your library changed. Prepare the restore again; nothing has been replaced.');
+    const next={...store,readings:[...entries.map(entry=>entry.item),...store.readings],marks:[...persistedMarks(),...entries.flatMap(entry=>entry.marks)],articleNotes:{...store.articleNotes},progress:{...store.progress}};
+    const pending=new Set(dirtyReadings);
+    for(const entry of entries){pending.add(entry.item.id);next.articleNotes[entry.item.id]=entry.articleNote;next.progress[entry.item.id]=entry.progress;}
+    // Single metadata write is the commit point; files are already durable and identities are fresh.
+    localStorage.setItem(activeStoreKey,JSON.stringify({readings:next.readings.map(compactItem),marks:next.marks,articleNotes:next.articleNotes,progress:next.progress,_sync:{pending:[...pending],revisions:Object.fromEntries(revisions)}}));
+    store=next;dirtyReadings=pending;localSaveFailed=false;mutationVersion++;installed=true;
+    for(const entry of entries){changeVersions.set(entry.item.id,1);if(entry.snapshot)searchSnapshots.set(entry.item.id,entry.snapshot);}
+    persistPending();return entries;
+  } finally {if(!installed)await discardRestoreFiles(staged,prefix).catch(()=>{});}
+}
+async function confirmRestore() {
+  if(!pendingRestore || transferBusy)return;
+  transferBusy=true;const plan=pendingRestore;
+  const button=$('[data-action="confirm-restore"]');if(button){button.disabled=true;button.textContent='Restoring…';}
+  try {
+    await installCopies(plan.entries,plan.generation,plan.version,()=>{if(pendingRestore!==plan)throw new Error('Restore cancelled.');});accountGuard(plan.generation)();pendingRestore=null;
+    closeModal();collection='active';view='library';readerID=null;history.replaceState(null,'','#/library');render();scheduleCloudSync(0);
+    notify(`${plan.entries.length} reading${plan.entries.length===1?'':'s'} restored. Existing work preserved.`);
+  } catch(error){if(plan.generation===accountGeneration && pendingRestore===plan){pendingRestore=null;showModal(`<button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Restore stopped safely.</h2><p>${esc(error.message)}</p><p>Your existing library is intact.</p>`);}}
+  finally{transferBusy=false;}
+}
+
+async function preserveConflict(id,result,generation) {
+  const guard=accountGuard(generation),version=mutationVersion,editVersion=changeVersions.get(id) || 0;
+  const archive=await archiveCurrent({onlyID:id});guard();
+  const localFingerprint=await readingFingerprint(archive,id);guard();
+  const remote=result.data;
+  if(remote?.item?.id===id) {
+    const remoteArchive={...archive,readings:[remote.item],snapshots:remote.snapshot?[remote.snapshot]:[],marks:remote.marks || [],articleNotes:{[id]:remote.articleNote || ''},progress:{[id]:remote.progress || 0}};
+    const remoteFingerprint=await readingFingerprint(remoteArchive,id);guard();
+    if(localFingerprint===remoteFingerprint && mutationVersion===version){revisions.set(id,result.revision);dirtyReadings.delete(id);persistStore();persistPending();return;}
+  }
+  const copy=cloneReading(archive,id,uid());copy.item.recoveredFrom={readingID:id,at:new Date().toISOString()};
+  await installCopies([copy],generation,version);guard();
+  // Move an open editor onto its preserved copy before installing the other device's snapshot.
+  if(view==='reader' && readerID===id){openNoteID=draftNoteID=null;readerID=copy.item.id;history.replaceState(null,'',`#/reader/${readerID}`);lastRenderedReader=null;render();}
+  if(remote?.item?.id===id) {
+    if(remote.snapshot){await putSnapshot(`account:${account.id}:snapshot:${id}`,remote.snapshot);guard();searchSnapshots.set(id,remote.snapshot);}
+    if((changeVersions.get(id) || 0)===editVersion){
+      const at=store.readings.findIndex(item=>item.id===id);store.readings[at]=remote.item;
+      store.marks=store.marks.filter(mark=>mark.readingID!==id).concat(remote.marks || []);
+      store.progress[id]=remote.progress || 0;store.articleNotes[id]=remote.articleNote || '';dirtyReadings.delete(id);
+      revisions.set(id,result.revision);
+    }
+  } else {dirtyReadings.delete(id);revisions.delete(id);}
+  persistStore();persistPending();render();
+  notify('Another device changed this reading. Both versions have been kept.');
 }
 
 async function preloadCovers() {
@@ -1302,7 +1469,7 @@ async function preloadCovers() {
     const blob = await savedAsset(key).catch(() => null);
     if (blob && generation === accountGeneration) assetURLs.set(key, URL.createObjectURL(blob));
   }));
-  if (generation === accountGeneration && (view === 'library' || view === 'reader')) render();
+  if (generation === accountGeneration && (view === 'library' || view === 'reader') && !openNoteID && !$('#article-note-text')) render();
 }
 
 // Link every fragment of a mark, including ranges split by rich text or overlaps.
@@ -1334,11 +1501,16 @@ document.addEventListener('focusin', emphasizeMarks);
 document.addEventListener('focusout', () => queueMicrotask(emphasizeMarks));
 
 document.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-define-word],[data-close-definition],[data-retry-definition],[data-reader-filter],[data-add-paragraph],[data-reader-section],[data-inspect-marks],[data-pick-mark],[data-notebook-kind],[data-browse-mark],[data-annotation-kind],[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
+  const target = event.target.closest('[data-collection],[data-search-open],[data-reading-options],[data-lifecycle],[data-export-reading],[data-copy-mark],[data-define-word],[data-close-definition],[data-retry-definition],[data-reader-filter],[data-add-paragraph],[data-reader-section],[data-inspect-marks],[data-pick-mark],[data-notebook-kind],[data-browse-mark],[data-annotation-kind],[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
   if (!target) {
     if (event.target.classList.contains('modal-backdrop')) closeModal();
     return;
   }
+  if(target.dataset.readingOptions){readingOptions(target.dataset.readingOptions);return;}
+  if(target.dataset.lifecycle){moveReading(target.dataset.readingId,target.dataset.lifecycle);return;}
+  if(target.dataset.searchOpen){openSearchReading(target.dataset.searchOpen);return;}
+  if(target.dataset.exportReading){exportNotes(target.dataset.exportReading);return;}
+  if(target.dataset.copyMark){copyMark(target.dataset.copyMark);return;}
   if (target.hasAttribute('data-define-word')) { showDefinition(target.dataset.defineWord);return; }
   if (target.hasAttribute('data-close-definition')) { closeDefinition(true);return; }
   if (target.hasAttribute('data-retry-definition')) { showDefinition(definitionCurrentWord);return; }
@@ -1415,6 +1587,13 @@ document.addEventListener('click', (event) => {
   else if (action === 'book-next') activeBookView?.next();
   else if (action === 'finish') { store.progress[readerID] = 100; save(readerID); notify('Marked as finished.'); }
   else if (action === 'backup') backup();
+  else if(action==='restore-backup'){closeModal();$('#backup-file').value='';$('#backup-file').click();}
+  else if(action==='confirm-restore')confirmRestore();
+  else if(action==='retry-reading'){snapshotErrors.delete(readerID);hydrateReading(readerID);render();}
+  else if(action==='retry-sync'){retryDelay=2000;flushCloudSync();}
+  else if(action==='retry-search'){indexingErrors.clear();refreshProfile().then(()=>{indexLibrary();renderKeepingSearch();});}
+  else if(action==='export-notebook')exportNotes();
+  else if(action==='undo-collection' && collectionUndo?.generation===accountGeneration){const previous=collectionUndo;collectionUndo=null;const item=store.readings.find(item=>item.id===previous.id);if(item){item.archivedAt=previous.archivedAt;item.trashedAt=previous.trashedAt;save(item.id);render();notify('Library change undone.');}}
 });
 
 document.addEventListener('submit', (event) => {
@@ -1423,7 +1602,7 @@ document.addEventListener('submit', (event) => {
   if (event.target.id === 'add-form') {
     const url = $('#article-url').value.trim();
     const existing = store.readings.find((item) => item.url === url && !item.id.startsWith('sample-'));
-    if (existing) { closeModal(); route('reader', existing.id); return; }
+    if (existing) { closeModal();if(existing.trashedAt)readingOptions(existing.id);else route('reader',existing.id);return; }
     closeModal(); importLink(url);
   } else if (event.target.id === 'article-note-form') {
     store.articleNotes[readerID] = $('#article-note-text').value.trim(); save(readerID); closeModal(); render(); notify('Reading note saved.');
@@ -1433,10 +1612,11 @@ document.addEventListener('submit', (event) => {
 document.addEventListener('input', (event) => {
   if (event.target.id === 'passage-note-text') {
     const mark = store.marks.find((entry) => entry.id === event.target.closest('[data-note-id]')?.dataset.noteId);
-    if (mark) { mark.note = event.target.value; const stored = save(mark.readingID); $('.passage-note-status').textContent = stored ? (account ? 'Saved here; syncing if connected' : 'Saved in this browser') : 'Kept for this visit; cloud save queued';const count=$('.desk-total');if(count) count.textContent=marksFor(readerID).length; }
+    if (mark) { mark.note = event.target.value; const stored = save(mark.readingID); $('.passage-note-status').setAttribute('data-cloud-status',''); $('.passage-note-status').textContent = stored ? cloudStatus : 'Couldn’t save on this device · keep this tab open';const count=$('.desk-total');if(count) count.textContent=marksFor(readerID).length; }
   }
   if (event.target.id === 'library-search') {
     search = event.target.value;
+    if(view==='library' && search.trim())indexLibrary();
     const caret = event.target.selectionStart;
     render();
     const input = $('#library-search'); input?.focus(); input?.setSelectionRange(caret, caret);
@@ -1444,7 +1624,9 @@ document.addEventListener('input', (event) => {
 });
 document.addEventListener('change', (event) => {
   if (event.target.id === 'reader-type-size') { const position=captureReaderPosition(readerScroller());readerTextSize=event.target.value;$('.product-reader').dataset.textSize=readerTextSize;restoreReaderPosition(readerScroller(),position);rememberPosition(); }
+  if(event.target.id==='library-collection'){collection=event.target.value;filter='all';search='';render();$('#library-collection')?.focus({preventScroll:true});}
   if (event.target.id === 'status-filter') { filter = event.target.value; render(); }
+  if(event.target.id==='backup-file')prepareRestore(event.target.files?.[0]);
   if (event.target.id === 'book-file') importBookFile(event.target.files?.[0]);
 });
 
@@ -1487,6 +1669,10 @@ document.addEventListener('keydown', (event) => {
     if (showReaderMarks) { showReaderMarks=false;refreshReaderNotes();$('[data-action=toggle-marks]')?.focus({preventScroll:true});return; }
     const details=$('.reader-more[open]');if(details) { details.open=false;details.querySelector('summary').focus(); }return;
   }
+  if($('.modal')) {
+    if(event.key==='Tab'){const modal=$('.modal'),controls=[...modal.querySelectorAll('button,input,textarea,select,a[href]')].filter(control=>!control.disabled && !control.hidden),first=controls[0],last=controls.at(-1);if(!modal.contains(document.activeElement) || (event.shiftKey && document.activeElement===first) || (!event.shiftKey && document.activeElement===last)){event.preventDefault();(event.shiftKey?last:first)?.focus();}}
+    return;
+  }
   if (event.key === 'Tab' && $('.product-reader .reader-aside[aria-modal=true]')) {
     const pane=$('.reader-aside');const controls=[...pane.querySelectorAll('button,input,textarea,select')].filter(e=>!e.disabled&&e.getClientRects().length);const first=controls[0],last=controls.at(-1);
     if (!pane.contains(document.activeElement) || (event.shiftKey&&document.activeElement===first) || (!event.shiftKey&&document.activeElement===last)) {event.preventDefault();(event.shiftKey?last:first)?.focus();}return;
@@ -1502,6 +1688,9 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowRight') { event.preventDefault(); activeBookView.goRight(); }
   }
 });
+window.addEventListener('online',()=>{retryDelay=2000;refreshProfile();});
+window.addEventListener('focus',refreshProfile);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshProfile();});
 window.addEventListener('resize', () => {positionMarkers();syncReaderUI();positionDefinition();});
 window.visualViewport?.addEventListener('resize',positionDefinition);
 window.visualViewport?.addEventListener('scroll',positionDefinition);
@@ -1520,6 +1709,8 @@ document.addEventListener('scroll', event => {
 },{passive:true,capture:true});
 window.addEventListener('hashchange', () => {
   rememberPosition();
+  if(view==='library' && !routedFromLibrary && location.hash!=='#/library')libraryJourney={y:scrollY,id:document.activeElement?.dataset.open || document.activeElement?.dataset.searchOpen || null};
+  routedFromLibrary=false;
   if (openNoteID) closePassageNote(false);
   pendingClipURL = clipFromHash() || pendingClipURL;
   if (pendingClipURL) sessionStorage.setItem('kornu.pendingClip', pendingClipURL);
@@ -1539,7 +1730,7 @@ $('#appearance-dark').addEventListener('click', () => {
   appearance = appearance === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = appearance;
   $('#appearance-dark').setAttribute('aria-checked',String(appearance === 'dark'));
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',appearance === 'dark' ? '#111113' : '#edf3ef');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',appearance === 'dark' ? '#111113' : '#f4f4f4');
   try { localStorage.setItem('kornu.appearance.v1',appearance); } catch { notify('Appearance changed for this visit only.'); }
 });
 for (const dialog of document.querySelectorAll('.reader-dialog')) {

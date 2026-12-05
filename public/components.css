@@ -88,7 +88,7 @@ body[data-selection-tool=underline] #reading-paper ::selection { background:#ded
 .note-kind-icon[data-kind=note] { background:#f0f5fe;border-color:#dee7f8;color:#6185bd; }
 .note-kind-icon[data-kind=highlight] { background:#fbf4d7;border-color:#f1e4b5;color:#a68a31; }
 .note-open-icon { margin-left:auto;display:grid;place-items:center;color:#bcbcb6; }
-.workspace-design .aside-mark blockquote { border-left:0;padding:0;margin:12px 0;color:#383838;font:400 19px/1.35 var(--serif);letter-spacing:-.01em; }
+.workspace-design .aside-mark blockquote { border-left:0;padding:0;margin:12px 0;color:#383838;font:400 19px/1.35 var(--sans);letter-spacing:-.01em; }
 .workspace-design .aside-mark p { margin:12px 0;color:#7b7b74;font:500 11px/1.7 var(--sans); }
 .workspace-design .aside-mark-action { border-top:1px solid #f0f0ec;padding-top:11px;margin-top:13px;font:500 10px var(--sans);color:#8e8e86; }
 .workspace-design .aside-mark-action svg { margin-left:auto; }
@@ -113,7 +113,7 @@ body[data-selection-tool=underline] #reading-paper ::selection { background:#ded
 .workspace-design .note-context-head button { display:grid;place-items:center;min-height:25px;width:25px;padding:0;border:0;color:#a2a298; }
 .workspace-design .note-context blockquote,
 .workspace-design .passage-note.is-mark-linked .note-context blockquote {
-  margin:9px 0 1px;padding:0;border:0;color:#68685f;font:400 19px/1.4 var(--serif);
+  margin:9px 0 1px;padding:0;border:0;color:#68685f;font:400 19px/1.4 var(--sans);
 }
 .note-writing-surface {
   position:relative;overflow:hidden;border:1px solid #dcdcd5;border-radius:12px;background:#fff;
@@ -123,7 +123,7 @@ body[data-selection-tool=underline] #reading-paper ::selection { background:#ded
 .workspace-design .note-writing-surface textarea {
   margin:0;padding:0 17px 18px;border:0;border-radius:0;background:transparent;
   min-height:230px;max-height:43vh;resize:vertical;box-shadow:none;color:#262626;
-  font:400 20px/1.6 var(--serif);caret-color:var(--note-accent);
+  font:400 20px/1.6 var(--sans);caret-color:var(--note-accent);
 }
 .workspace-design .note-writing-surface textarea:focus { outline:none;box-shadow:none; }
 .note-writing-surface:focus-within { border-color:#9eb8df;box-shadow:0 0 0 2px #dfe8f444; }

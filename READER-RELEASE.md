@@ -6,6 +6,14 @@ The existing account storage, snapshot store, cloud payloads, article import, an
 
 Article scrolling is contained within the reading sheet. Character-based positions preserve the visible passage when the notes pane, focus view, or text size changes. Heading and saved-passage jumps offer a Previous position action. Notebook keeps its search and scroll context while opening a reading.
 
+## Inline definitions
+
+Select a single word and choose Define, or click a one-word highlight and choose Define. An anchored bubble shows English meanings, part of speech, pronunciation text, and an example when available. Close, Escape, clicking outside, or scrolling the article dismisses it; closing returns focus to the passage without moving the reader. Lookup creates no annotation.
+
+Free Dictionary API receives only the selected word through an explicit request without cookies or a referrer. Results are cached in memory for the page visit. The bubble credits Wiktionary and the returned license. Empty results, connection failures with retry, cancelled requests, and late responses have distinct handling. The privacy page describes the new request.
+
+The feature is verified with 34 automated tests and a native Safari lookup against the real provider, including a narrow window. Physical phone selection and software-keyboard behavior remain untested.
+
 ## Verification
 
 - `npm run build`: 28 passing tests, including article extraction, clipper behavior, real imported heading/formatting fixtures, existing note identity, empty drafts, highlight conversion, delete/undo, settings, narrow modal behavior, offline queueing, sign-out isolation, and direct links without a local cache.

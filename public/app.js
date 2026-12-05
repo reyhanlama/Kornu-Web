@@ -3,6 +3,7 @@ import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, getAllS
 import { cloud } from './cloud.js';
 import { inspectBook, openBook } from './book.js';
 import {readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition} from './reader-model.js';
+import {dictionaryWord,lookupDefinition} from './dictionary.js';
 
 let appearance = 'dark';
 try { appearance = localStorage.getItem('kornu.appearance.v1') === 'light' ? 'light' : 'dark'; } catch {}
@@ -15,6 +16,9 @@ let selectionOrigin = null;
 let removedMark = null;
 let convertedMark = null;
 let profileLoading = false;
+let definitionAnchor = null;
+let definitionRequest = null;
+let definitionCurrentWord = null;
 const readerPositions = new Map();
 const notebookPosition = {y:0};
 let restoreNotebookPosition = false;
@@ -832,10 +836,11 @@ function showMarkActions(ids, target) {
   if (!marks.length) return;
   if (marks.length === 1 && marks[0].kind === 'note') return openPassageNote(marks[0]);
   selectionOrigin = target;
+  definitionAnchor = {element:target};
   const menu = $('#selection-menu');
   menu.dataset.mode = marks.length > 1 ? 'choose' : 'actions';
   menu.innerHTML = marks.length > 1 ? marks.map(mark => `<button data-pick-mark="${esc(mark.id)}"><small>${esc(markNames[mark.kind])}</small><span>${esc(mark.quote)}</span></button>`).join('') :
-    `<button data-edit-note="${esc(marks[0].id)}">${icon('message-square-text',15)} Add note</button><button data-delete-mark="${esc(marks[0].id)}">${icon('trash-2',15)} Remove ${esc(markNames[marks[0].kind].toLowerCase())}</button>`;
+    `${defineButton(marks[0].quote)}<button data-edit-note="${esc(marks[0].id)}">${icon('message-square-text',15)} Add note</button><button data-delete-mark="${esc(marks[0].id)}">${icon('trash-2',15)} Remove ${esc(markNames[marks[0].kind].toLowerCase())}</button>`;
   menu.hidden = false;
   const rect = target.getBoundingClientRect(), bounds = menu.getBoundingClientRect();
   menu.style.left = Math.max(8,Math.min(innerWidth - bounds.width - 8,rect.left)) + 'px';
@@ -843,6 +848,7 @@ function showMarkActions(ids, target) {
 }
 
 function settingsDialog() {
+  closeDefinition();
   $('#appearance-dark').setAttribute('aria-checked',String(appearance === 'dark'));
   $('#reader-settings').showModal();
 }
@@ -902,6 +908,7 @@ async function hydrateReading(id) {
 }
 
 function render() {
+  closeDefinition();
   const token = ++bookMountToken;
   if (activeBookView) { activeBookView.close(); activeBookView = null; }
   if (!cloud.configured || !authReady || !account) {
@@ -983,6 +990,7 @@ function jumpTo(id) {
 }
 
 function showModal(html) {
+  closeDefinition();
   $('#modal-root').innerHTML = `<div class="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;
   $('.modal input, .modal textarea')?.focus();
 }
@@ -1038,14 +1046,67 @@ function articleNoteModal() {
 }
 
 function hideSelection() { delete document.body.dataset.selectionTool; selection = null; $('#selection-menu').hidden = true; window.getSelection()?.removeAllRanges(); }
+
+function defineButton(text) {
+  const word = dictionaryWord(text);
+  return word ? `<button data-define-word="${esc(word)}" aria-haspopup="dialog">${icon('book',16)}<span>Define</span></button>` : '';
+}
+
+function closeDefinition(resume = false) {
+  definitionRequest?.abort();definitionRequest = null;
+  const bubble = $('#word-definition');if (!bubble || bubble.hidden) return;
+  bubble.hidden = true;
+  if (resume && definitionAnchor?.element?.isConnected) {
+    const origin = definitionAnchor.element;
+    if (!origin.hasAttribute('tabindex')) origin.tabIndex=-1;
+    origin.focus({preventScroll:true});
+  }
+}
+
+function positionDefinition() {
+  const bubble = $('#word-definition');if (bubble.hidden || !definitionAnchor) return;
+  const rect = definitionAnchor.range?.getBoundingClientRect() || definitionAnchor.element.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft || 0, top = viewport?.offsetTop || 0;
+  const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
+  bubble.style.maxHeight = Math.max(80,Math.min(420,height - 24)) + 'px';
+  const bounds = bubble.getBoundingClientRect();
+  bubble.style.left = Math.max(left+12,Math.min(left+width-bounds.width-12,rect.left+(rect.width-bounds.width)/2))+'px';
+  const above = rect.top-bounds.height-10;
+  bubble.style.top = Math.max(top+12,Math.min(top+height-bounds.height-12,above>=top+12 ? above : rect.bottom+10))+'px';
+}
+
+async function showDefinition(text) {
+  const word = dictionaryWord(text);if (!word || !definitionAnchor) return;
+  closeDefinition();hideSelection();definitionCurrentWord=word;
+  const request = new AbortController();definitionRequest=request;
+  const bubble = $('#word-definition');
+  bubble.innerHTML = `<header><div><span class="definition-label">ENGLISH DICTIONARY</span><h2 id="definition-word">${esc(word)}</h2></div><button data-close-definition aria-label="Close definition">${icon('close',18)}</button></header><div class="definition-body" aria-live="polite" aria-busy="true"><p role="status">Looking up this word…</p></div><footer>Via <a href="https://dictionaryapi.dev/" target="_blank" rel="noopener noreferrer">Free Dictionary API</a><span>Only this word is sent for lookup.</span></footer>`;
+  bubble.hidden=false;positionDefinition();bubble.querySelector('button').focus({preventScroll:true});
+  try {
+    const result = await lookupDefinition(word,{signal:request.signal});
+    if (definitionRequest !== request || request.signal.aborted) return;
+    const body = bubble.querySelector('.definition-body');
+    body.innerHTML = result.meanings.length ? `${result.phonetic ? `<p class="definition-phonetic">${esc(result.phonetic)}</p>` : ''}<ol>${result.meanings.map(meaning => `<li><span class="definition-part">${esc(meaning.partOfSpeech)}</span><p>${esc(meaning.definition)}</p>${meaning.example ? `<blockquote>${esc(meaning.example)}</blockquote>` : ''}</li>`).join('')}</ol><p class="definition-source"><a href="https://en.wiktionary.org/wiki/${encodeURIComponent(word)}" target="_blank" rel="noopener noreferrer">Wiktionary</a>${result.license ? ` · <a href="${esc(result.license.url)}" target="_blank" rel="noopener noreferrer">${esc(result.license.name)}</a>` : ''}</p>` : '<p>No English definition found. Try selecting the base form of the word.</p>';
+    body.setAttribute('aria-busy','false');positionDefinition();
+  } catch {
+    if (definitionRequest !== request || request.signal.aborted) return;
+    const body = bubble.querySelector('.definition-body');
+    body.innerHTML='<p>Couldn’t reach the dictionary. Check your connection and try again.</p><button class="definition-retry" data-retry-definition>Try again</button>';
+    body.setAttribute('aria-busy','false');positionDefinition();
+  }
+}
+
 function inspectSelection() {
   if (view !== 'reader' || $('#modal-root').children.length || $('.reader-dialog[open]')) return;
+  if (document.activeElement?.closest('#word-definition')) return;
   const selected = window.getSelection();
   if (!selected || selected.isCollapsed || !selected.rangeCount) return;
   const range = selected.getRangeAt(0);
   const startParagraph = range.startContainer.parentElement?.closest('[data-paragraph]');
   const endParagraph = range.endContainer.parentElement?.closest('[data-paragraph]');
   if (!startParagraph || startParagraph !== endParagraph) return;
+  closeDefinition();
   const para = $('.article-paragraph', startParagraph);
   const measure = range.cloneRange(); measure.selectNodeContents(para); measure.setEnd(range.startContainer, range.startOffset);
   const start = measure.toString().length;
@@ -1053,10 +1114,11 @@ function inspectSelection() {
   if (!quote.trim() || quote.length > 600) return;
   selection = { paragraphIndex: Number(startParagraph.dataset.paragraph), start, end: start + quote.length, quote };
   selectionOrigin = para;
+  definitionAnchor = {range:range.cloneRange(),element:para};
   const rect = range.getBoundingClientRect();
   const menu = $('#selection-menu');
   menu.dataset.mode = 'actions';
-  menu.innerHTML = `<button data-mark-kind="highlight"><span class="selection-tool-icon">${icon("highlighter",17)}</span><span>Highlight</span></button><button data-mark-kind="underline"><span class="selection-tool-icon">${icon("underline",17)}</span><span>Underline</span></button><button data-mark-kind="note"><span class="selection-tool-icon">${icon("message-square-text",17)}</span><span>Add note</span></button>`;
+  menu.innerHTML = `<button data-mark-kind="highlight"><span class="selection-tool-icon">${icon("highlighter",17)}</span><span>Highlight</span></button><button data-mark-kind="underline"><span class="selection-tool-icon">${icon("underline",17)}</span><span>Underline</span></button><button data-mark-kind="note"><span class="selection-tool-icon">${icon("message-square-text",17)}</span><span>Add note</span></button>${defineButton(quote)}`;
   menu.hidden = false;
   const {width,height} = menu.getBoundingClientRect();
   menu.style.left = Math.max(8, Math.min(innerWidth - width - 8, rect.left + (rect.width - width)/2)) + 'px';
@@ -1272,11 +1334,14 @@ document.addEventListener('focusin', emphasizeMarks);
 document.addEventListener('focusout', () => queueMicrotask(emphasizeMarks));
 
 document.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-reader-filter],[data-add-paragraph],[data-reader-section],[data-inspect-marks],[data-pick-mark],[data-notebook-kind],[data-browse-mark],[data-annotation-kind],[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
+  const target = event.target.closest('[data-define-word],[data-close-definition],[data-retry-definition],[data-reader-filter],[data-add-paragraph],[data-reader-section],[data-inspect-marks],[data-pick-mark],[data-notebook-kind],[data-browse-mark],[data-annotation-kind],[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
   if (!target) {
     if (event.target.classList.contains('modal-backdrop')) closeModal();
     return;
   }
+  if (target.hasAttribute('data-define-word')) { showDefinition(target.dataset.defineWord);return; }
+  if (target.hasAttribute('data-close-definition')) { closeDefinition(true);return; }
+  if (target.hasAttribute('data-retry-definition')) { showDefinition(definitionCurrentWord);return; }
   if (target.hasAttribute('data-inspect-marks') && window.getSelection()?.isCollapsed) {
     const ids = target.dataset.inspectMarks.split(' ');
     if (openNoteID) closePassageNote(false);
@@ -1403,12 +1468,19 @@ document.addEventListener('keyup', event => {
   if (event.key === 'Escape') { if (readerEscapeHandled) { readerEscapeHandled=false;return; }if ($('.reader-dialog[open]')) return;return; }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Shift') setTimeout(inspectSelection,0);
 });
-document.addEventListener('pointerdown', () => { document.body.dataset.input = 'pointer'; }, {capture:true});
+document.addEventListener('pointerdown', event => {
+  document.body.dataset.input = 'pointer';
+  if (!event.target.closest('#word-definition')) closeDefinition();
+}, {capture:true});
+document.addEventListener('focusin', event => {
+  if (!event.target.closest('#word-definition')) closeDefinition();
+});
 document.addEventListener('keydown', (event) => {
   document.body.dataset.input = 'keyboard';
   if (event.isComposing || $('.reader-dialog[open]')) return;
   if (event.key === 'Escape') {
     readerEscapeHandled=true;event.preventDefault();
+    if (!$('#word-definition').hidden) { closeDefinition(true);return; }
     if ($('#modal-root').children.length) { closeModal();return; }
     if (!$('#selection-menu').hidden) { const origin=selectionOrigin;hideSelection();origin?.focus({preventScroll:true});return; }
     if (openNoteID) { closePassageNote();return; }
@@ -1430,9 +1502,12 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'ArrowRight') { event.preventDefault(); activeBookView.goRight(); }
   }
 });
-window.addEventListener('resize', () => {positionMarkers();syncReaderUI();});
+window.addEventListener('resize', () => {positionMarkers();syncReaderUI();positionDefinition();});
+window.visualViewport?.addEventListener('resize',positionDefinition);
+window.visualViewport?.addEventListener('scroll',positionDefinition);
 document.addEventListener('scroll', event => {
   if (event.target !== readerScroller()) return;
+  closeDefinition();
   const menu=$('#selection-menu');menu.hidden=true;selection=null;
   rememberPosition();updateReaderOutline();
   const scroller=readerScroller(), activeID=readerID;

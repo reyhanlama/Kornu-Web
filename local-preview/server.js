@@ -8,7 +8,8 @@ const project = fileURLToPath(new URL('..', import.meta.url));
 const publicRoot = resolve(project, 'public');
 const types = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.svg':'image/svg+xml', '.png':'image/png', '.ttf':'font/ttf'};
 createServer(async (request,response) => {
-  const pathname = new URL(request.url,'http://localhost').pathname;
+  const requestURL=new URL(request.url,'http://localhost');
+  const pathname=requestURL.pathname;
   if (request.method === 'POST' && ['/api/import','/api/asset'].includes(pathname)) {
     try {
       let raw='';
@@ -34,6 +35,7 @@ createServer(async (request,response) => {
   }
   try {
     let body = await readFile(file);
+    if(pathname==='/' && requestURL.searchParams.has('scenarios'))body=body.toString().replace('</body>','<details style="position:fixed;bottom:75px;right:10px;z-index:1000;padding:10px;background:var(--reader-panel);color:var(--reader-text);border:1px solid var(--reader-border);border-radius:8px;font:12px system-ui"><summary>Preview scenarios</summary><button id="preview-offline">Simulate sync interruption</button><button id="preview-conflict">Simulate another-device edit</button></details></body>');
     if (pathname === '/app.js') {
       body = body.toString()
         .replaceAll('Saved to your profile','Saved in this browser')

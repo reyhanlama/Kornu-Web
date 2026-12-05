@@ -50,24 +50,27 @@ export const cloud = {
     const rows = [];
     for (let start = 0;; start += 500) {
       const { data, error } = await requireClient().from('kornu_readings')
-        .select('reading_id,data,updated_at').order('updated_at', { ascending: true }).range(start, start + 499);
+        .select('*').order('updated_at', { ascending: true }).order('reading_id').range(start, start + 499);
       if (error) throw error;
       rows.push(...data);
       if (data.length < 500) return rows;
     }
   },
-  async saveReading(userID, readingID, data) {
-    const { error } = await requireClient().from('kornu_readings').upsert(
-      { user_id: userID, reading_id: readingID, data, updated_at: new Date().toISOString() },
-      { onConflict: 'user_id,reading_id' }
-    );
-    if (error) throw error;
+  async saveReading(userID, readingID, payload, expectedRevision = null) {
+    const { data, error } = await requireClient().rpc('save_kornu_reading', {
+      p_reading_id: readingID, p_data: payload, p_expected_revision: expectedRevision
+    });
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') throw new Error('Profile sync needs the latest Kornu storage update. Your changes stay on this device.');
+      throw error;
+    }
+    return data;
   },
   async uploadAsset(userID, assetKey, blob) {
     const { error } = await requireClient().storage.from('kornu-assets').upload(assetPath(userID, assetKey), blob, {
-      upsert: true, contentType: blob.type || 'application/octet-stream'
+      upsert: false, contentType: blob.type || 'application/octet-stream'
     });
-    if (error) throw error;
+    if (error && String(error.statusCode) !== '409' && error.error !== 'Duplicate') throw error;
   },
   async downloadAsset(userID, assetKey) {
     const { data, error } = await requireClient().storage.from('kornu-assets').download(assetPath(userID, assetKey));
@@ -76,9 +79,9 @@ export const cloud = {
   },
   async uploadBook(userID, readingID, blob) {
     const { error } = await requireClient().storage.from('kornu-assets').upload(bookPath(userID, readingID), blob, {
-      upsert: true, contentType: blob.type || 'application/octet-stream'
+      upsert: false, contentType: blob.type || 'application/octet-stream'
     });
-    if (error) throw error;
+    if (error && String(error.statusCode) !== '409' && error.error !== 'Duplicate') throw error;
   },
   async downloadBook(userID, readingID) {
     const { data, error } = await requireClient().storage.from('kornu-assets').download(bookPath(userID, readingID));

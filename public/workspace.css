@@ -391,14 +391,14 @@ body:has(.annotation-dock) #toast { bottom:94px; }
 .workspace-design .reader-aside .aside-inner { padding-bottom:40px; }
 @media(hover:hover) and (pointer:fine) {
   .workspace-design .reading-row:hover { background:#fafafa; }
-  .workspace-design .reading-row:hover .row-main strong { color:#111; }
+  .workspace-design .reading-row:hover .row-main strong { color:var(--ink); }
   .workspace-design .nav-item:hover,.workspace-design .sidebar-current button:hover { background:#ededeb;color:#222; }
   .workspace-design .primary-button:hover { background:#3b3b3b; }
   .workspace-design .aside-mark:hover { background:#f3f3f1; }
   .selection-menu button:hover { background:#f2f2f2; }
   .focus-reading-button:hover,.passage-navigation button:hover { border-color:#bcbcbc; }
   body[data-input=pointer] .workspace-design .reading-row .row-arrow { transition:transform 160ms var(--ease-out),color 160ms ease; }
-  body[data-input=pointer] .workspace-design .reading-row:hover .row-arrow { transform:translateX(3px);color:#222; }
+  body[data-input=pointer] .workspace-design .reading-row:hover .row-arrow { transform:translateX(3px);color:var(--ink); }
   body[data-input=pointer] .annotation-dock button { transition:background-color 120ms ease,color 120ms ease; }
 }
 @media(max-width:820px) {

@@ -21,6 +21,8 @@
     "jsdom": "^26.1.0"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@electric-sql/pglite": "^0.6.1",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9"
   }
 }

@@ -1,6 +1,6 @@
 # Reader integration
 
-The article reader uses the Library's navigation frame, header geometry, typefaces, and neutral appearance. The default appearance is dark; Settings contains the persistent appearance switch. The shared sidebar retains Library, Notebook, Inbox, and profile access; actual article headings appear below its navigation. Notes and marks remain on the right, becoming a dismissible modal pane on narrow screens. Focus mode deliberately hides the sidebar and notes.
+The article reader uses the Library's navigation frame, header geometry, and neutral appearance. Inter is the shared typeface for headings, reading text, notes, navigation, controls, definitions, settings, and the privacy page. It uses the bundled variable font with a preload; the app no longer requests external fonts. Code blocks retain monospace formatting. The default appearance is dark; Settings contains the persistent appearance switch. The shared sidebar retains Library, Notebook, Inbox, and profile access; actual article headings appear below its navigation. Notes and marks remain on the right, becoming a dismissible modal pane on narrow screens. Focus mode deliberately hides the sidebar and notes.
 
 The existing account storage, snapshot store, cloud payloads, article import, and annotation IDs/offsets remain the source of truth. Empty notes stay drafts until text is entered. A highlight opened for a note stays a highlight in saved data until the note has content. Invalid anchors remain in storage but are not painted onto unrelated text.
 

@@ -241,8 +241,7 @@
   .product-reader .workspace-top-actions [data-rail] > span:not(.desk-total) { display:none; }
 }
 /* Integrated reader geometry. Data and routes remain owned by app.js. */
-@font-face { font-family:"Reader Inter";src:url('/fonts/InterVariable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap; }
-.product-reader { --sans:"Reader Inter",Inter,system-ui,sans-serif;font-family:var(--sans);position:fixed;inset:0; }
+.product-reader { font-family:var(--sans);position:fixed;inset:0; }
 body[data-reader=true] { overflow:hidden; }
 .product-reader .workspace-topbar { position:fixed;inset:0 0 auto;z-index:24;display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0; }
 .product-reader .desk-document-title { display:flex;align-items:center;min-width:0; }
@@ -351,7 +350,7 @@ body[data-reader=true] { overflow:hidden; }
 @media(max-width:440px) { .product-reader .reader-notes-label { display:none; } }
 
 /* Reading opens inside the same navigation frame as the Library. */
-.journey-reader { --desk-nav:210px;--sans:"Instrument Sans",system-ui,sans-serif;--ui-ring:#8a9baf; }
+.journey-reader { --desk-nav:210px;--ui-ring:#8a9baf; }
 .journey-reader[data-has-outline=false] { --desk-nav:210px; }
 .journey-reader .topbar.workspace-topbar { inset:0 0 auto 196px;height:56px;padding-inline:25px;border-bottom:1px solid var(--ui-border);background:var(--ui-panel); }
 .journey-reader .desk-document-title { gap:10px;font:500 11px var(--sans); }
@@ -363,8 +362,8 @@ body[data-reader=true] { overflow:hidden; }
 .journey-reader .sidebar .workspace-sidebar { position:static;inset:auto;width:auto;max-height:none;flex:1;min-height:0;margin-top:28px;padding:0;overflow:auto; }
 .journey-reader .sidebar .desk-nav-label { margin:0 12px 10px;font-size:9px; }
 .journey-reader .sidebar .workspace-sidebar nav button { padding:9px 12px;font-size:11px; }
-.journey-reader .article-head h1 { font:450 36px/1.18 var(--serif);letter-spacing:-.025em; }
-.journey-reader .article-deck { font:400 17px/1.6 var(--serif); }
+.journey-reader .article-head h1 { font:450 36px/1.18 var(--sans);letter-spacing:-.025em; }
+.journey-reader .article-deck { font:400 17px/1.6 var(--sans); }
 .journey-reader .sheet .article-body figure img { object-fit:contain; }
 .journey-reader .article-end[hidden] { display:none; }
 .journey-reader .reader-loading { color:var(--ui-muted);font:400 14px/1.6 var(--sans); }

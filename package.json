@@ -10,7 +10,8 @@
     "prestart": "node build.js",
     "start": "node server.js",
     "clipper:preview": "node clipper-lab/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "design:preview": "node local-preview/server.js"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

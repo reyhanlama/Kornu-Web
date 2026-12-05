@@ -12,6 +12,8 @@
     <link rel="stylesheet" href="/workspace.css">
     <link rel="stylesheet" href="/components.css">
     <link rel="stylesheet" href="/editorial.css">
+    <link rel="stylesheet" href="/reader.css">
+    <link rel="stylesheet" href="/appearance.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
@@ -19,5 +21,10 @@
     <div id="selection-menu" class="selection-menu" hidden></div>
     <div id="modal-root"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <dialog id="reader-settings" class="reader-dialog" aria-labelledby="settings-title">
+      <form method="dialog" class="settings-head"><h2 id="settings-title">Settings</h2><button type="submit" aria-label="Close settings">×</button></form>
+      <section aria-labelledby="appearance-title"><h3 id="appearance-title">Appearance</h3><div class="settings-row"><div><span id="dark-mode-label">Dark mode</span><p>Use a dark appearance for reading.</p></div><button id="appearance-dark" type="button" role="switch" aria-checked="true" aria-labelledby="dark-mode-label"><span aria-hidden="true"></span></button></div></section>
+    </dialog>
+    <dialog id="reader-contents" class="reader-dialog" aria-labelledby="contents-title"><form method="dialog" class="settings-head"><h2 id="contents-title">In this reading</h2><button type="submit" aria-label="Close contents">×</button></form><nav aria-label="Article sections"></nav></dialog>
   </body>
 </html>

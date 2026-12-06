@@ -463,9 +463,6 @@ async function copyBrowserLibrary() {
   finally{transferBusy=false;}
 }
 
-function searchBar(placeholder = 'Search your readings') {
-  return `<label class="search-field">${icon('search', 18)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"></label>`;
-}
 
 const libraryHits = new Map();
 const COVER_TINTS = 6;
@@ -570,14 +567,22 @@ function libraryView() {
   return shell(libraryPanel(), 'Library');
 }
 
-function inboxView() {
-  const pending = activeReadings().filter((item) => item.status !== 'ready');
-  const recent = activeReadings().filter((item) => item.status === 'ready').slice(0, 5);
-  return shell(`<div class="content-wrap"><div class="page-heading"><div><div class="eyebrow">CAPTURE STATUS</div><h1>Inbox</h1><p>Check readings that are still preparing or need another look.</p></div>${searchBar()}</div>
-    ${pending.length ? `<section class="list-section"><div class="section-heading"><h2>Needs attention</h2><span class="count-label">${pending.length}</span></div><div class="reading-list">${pending.map(readingRow).join('')}</div></section>` : '<div class="inbox-clear">'+icon('check', 18)+'<span>All caught up. New readings will appear here.</span></div>'}
-    <section class="list-section"><div class="section-heading"><h2>Recently saved</h2></div><div class="reading-list">${recent.filter((item) => `${item.title} ${item.source}`.toLowerCase().includes(search.toLowerCase())).map(readingRow).join('') || '<div class="empty">No readings match your search.</div>'}</div></section></div>`, 'Inbox');
+function deskSearch(placeholder) {
+  return `<label class="desk-search">${icon('search',16)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"></label>`;
 }
 
+// Inbox: what is still arriving, then what arrived last. Same desk, same lines as the library.
+function inboxView() {
+  const matches = item => `${item.title} ${item.source}`.toLowerCase().includes(search.trim().toLowerCase());
+  const pending = activeReadings().filter(item => item.status !== 'ready' && matches(item));
+  const recent = activeReadings().filter(item => item.status === 'ready' && matches(item)).slice(0, 8);
+  const empty = (title, body) => `<div class="desk-empty"><strong>${title}</strong><p>${body}</p></div>`;
+  return shell(`<div class="content-wrap desk-library desk-inbox"><header class="desk-head"><h1 class="visually-hidden">Inbox</h1>${deskSearch('Search what you saved')}</header>
+    <section class="desk-section"><h2>Waiting</h2>${pending.length ? `<div class="reading-list lines">${pending.map(readingRow).join('')}</div>` : empty(search.trim() ? 'Nothing waiting matches.' : 'Nothing waiting.', 'New saves are prepared here, then move to your desk.')}</section>
+    <section class="desk-section"><h2>Recently saved</h2>${recent.length ? `<div class="reading-list lines">${recent.map(readingRow).join('')}</div>` : empty('No matches.', 'Try other words.')}</section></div>`, 'Inbox');
+}
+
+// Notebook: everything you marked, gathered by reading and kept in reading order, on one ruled page.
 function marksView() {
   const matching = store.marks.filter((mark) => {
     const item = visibleReadings().find((entry) => entry.id === mark.readingID);
@@ -585,14 +590,18 @@ function marksView() {
     return matchesSearch(`${mark.quote} ${mark.note || ''} ${item?.title || ''}`,search);
   }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const results = matching.filter(mark => notebookKind === 'all' || mark.kind === notebookKind);
-  const readingCount = new Set(matching.map(mark => mark.readingID)).size;
-  const categories = [{kind:'all',label:'All passages'}, ...annotationKinds];
-  const filters = `<nav class="notebook-filters" aria-label="Filter saved passages">${categories.map(({kind,label}) => `<button type="button" data-notebook-kind="${kind}" aria-pressed="${notebookKind === kind}"><span>${label}</span><span class="notebook-filter-count">${kind === 'all' ? matching.length : matching.filter(mark => mark.kind === kind).length}</span></button>`).join('')}</nav>`;
-  return shell(`<div class="content-wrap"><div class="page-heading"><div>${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}<div class="eyebrow">NOTEBOOK</div><h1>Marks & Notes</h1><p>${matching.length} saved passage${matching.length === 1 ? '' : 's'} across ${readingCount} reading${readingCount === 1 ? '' : 's'}.</p></div><button class="plain-button notebook-export" data-action="export-notebook" ${results.length?'':'disabled'}>${icon('download',14)} Export</button></div><div class="notebook-tools">${searchBar('Find a passage or thought')}${filters}</div>
-    <div class="marks-layout"><div class="marks-column"><div class="section-heading"><h2>${notebookKind === 'all' ? 'All passages' : annotationKinds.find(entry => entry.kind === notebookKind)?.label || 'Passages'}</h2><span class="count-label">${results.length}</span></div>${results.length ? results.map((mark) => {
-      const item = store.readings.find((entry) => entry.id === mark.readingID);
-      return `<button class="mark-result" data-mark-style="${esc(mark.kind)}" data-jump="${esc(mark.id)}"><span class="mark-kind"><span class="mark-kind-label">${icon(annotationKinds.find(entry => entry.kind === mark.kind)?.symbol || 'mark',15)}<span>${esc(markNames[mark.kind] || 'Mark')}</span></span><time datetime="${esc(mark.createdAt)}">${day(mark.createdAt)}</time></span><span class="mark-result-main"><span class="mark-source">${esc(item?.title || 'Reading')}<span>${esc(item?.source || '')}</span></span><strong>“${esc(mark.quote)}”</strong>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</span><span class="mark-result-arrow" aria-hidden="true">${icon('arrow', 18)}</span></button>`;
-    }).join('') : `<div class="empty marks-empty">${icon('mark', 24)}<strong>${search || notebookKind !== 'all' ? 'No matching passages.' : 'Your marks will gather here.'}</strong><p>${search || notebookKind !== 'all' ? 'Try another search or passage type.' : 'Open a reading and select a passage to make your first mark.'}</p><button class="outline-button" data-route="library">Browse library ${icon('arrow', 16)}</button></div>`}</div></div></div>`, 'Marks & Notes');
+  const categories = [{kind:'all',label:'All'}, ...annotationKinds];
+  const filters = `<nav class="notebook-filters desk-tabs" aria-label="Filter saved passages">${categories.map(({kind,label}) => `<button type="button" data-notebook-kind="${kind}" aria-pressed="${notebookKind === kind}"><span>${label}</span><span class="notebook-filter-count">${kind === 'all' ? matching.length : matching.filter(mark => mark.kind === kind).length}</span></button>`).join('')}</nav>`;
+  const groups = new Map();
+  for (const mark of results) { if (!groups.has(mark.readingID)) groups.set(mark.readingID, []);groups.get(mark.readingID).push(mark); }
+  const page = [...groups].map(([id, marks]) => {
+    const item = store.readings.find(entry => entry.id === id);
+    const ordered = marks.slice().sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.start - b.start);
+    return `<section class="nb-reading"><header class="nb-reading-head"><button class="nb-reading-title" data-open="${esc(id)}">${esc(item?.title || 'Reading')}</button><span>${esc(item?.source || '')} · ${marks.length} ${marks.length === 1 ? 'passage' : 'passages'}</span></header>${ordered.map(mark => `<button class="mark-result nb-entry" data-mark-style="${esc(mark.kind)}" data-kind="${esc(mark.kind)}" data-jump="${esc(mark.id)}" aria-label="${esc(markNames[mark.kind] || 'Mark')} from ${esc(item?.title || 'reading')}: ${esc(mark.quote.slice(0, 80))}"><span class="nb-quote">${esc(mark.quote)}</span>${mark.note ? `<span class="nb-note">${esc(mark.note)}</span>` : ''}<time class="nb-date" datetime="${esc(mark.createdAt)}">${esc(markNames[mark.kind] || 'Mark')} · ${day(mark.createdAt)}</time></button>`).join('')}</section>`;
+  }).join('');
+  const empty = `<div class="nb-empty"><strong>${search || notebookKind !== 'all' ? 'Nothing matches.' : 'Your notebook is empty.'}</strong><p>${search || notebookKind !== 'all' ? 'Try other words or another filter.' : 'Highlight a line or write beside a passage while you read, and it gathers here.'}</p>${search || notebookKind !== 'all' ? '' : '<button data-route="library">Go to your desk</button>'}</div>`;
+  return shell(`<div class="content-wrap desk-library desk-notebook"><header class="desk-head"><h1 class="visually-hidden">Notebook</h1>${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}${deskSearch('Find a passage or thought')}${filters}<button class="notebook-export" data-action="export-notebook" ${results.length ? '' : 'disabled'}>Export</button></header>
+    <div class="nb-page">${page || empty}</div></div>`, 'Notebook');
 }
 
 function noteNumber(mark) {

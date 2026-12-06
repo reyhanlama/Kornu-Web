@@ -5,6 +5,7 @@ import { inspectBook, openBook } from './book.js';
 import {readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition} from './reader-model.js';
 import {dictionaryWord,lookupDefinition} from './dictionary.js';
 import {collectionOf,findReading,matchesSearch,notesMarkdown,sanitizeReadingHTML} from './library.js';
+import {createCommandBar,snippet} from './command.js';
 import {createBackup,validateBackup,planRestore,cloneReading,readingFingerprint,decodeFile,MAX_BACKUP_BYTES} from './transfer.js';
 
 let appearance = 'dark';
@@ -222,6 +223,7 @@ function accountMenu() {
 function workspaceSidebar(item, withOutline = false) {
   return `<aside class="sidebar">
       <button class="brand" data-route="library" aria-label="Kornu library"><img src="/wordmark.svg" alt="Kornu"></button>
+      <button class="sidebar-command" data-command-open aria-label="Search and commands" aria-keyshortcuts="Meta+K">${icon('search',15)}<span>Search</span><kbd>⌘K</kbd></button>
       <nav class="sidebar-nav" aria-label="Primary">
         ${navItem('library', 'Library', 'book')}${navItem('marks', 'Notebook', 'mark')}${navItem('inbox', 'Inbox', 'tray')}
       </nav>
@@ -495,7 +497,7 @@ function libraryPanel() {
   const others=featured?filtered.filter(item=>item.id!==featured.id):filtered;
   const indexStatus=search.trim() && indexingIDs.size?`<p class="library-search-status" role="status">Searching saved article text… ${indexingIDs.size} remaining.</p>`:search.trim() && indexingErrors.size?`<p class="library-search-status" role="status">Some article text is unavailable on this device. <button data-action="retry-search">Try again</button></p>`:'';
   const list=others.length?others.map(readingRow).join(''):`<div class="empty"><strong>${search.trim()?(indexingIDs.size?'Searching your library…':indexingErrors.size?'No matches in available readings.':'No matches.'):'Nothing here yet.'}</strong><p>${search.trim()?'Try another search.':collection==='active'?'Add an article link to start reading.':collection==='archive'?'Archive a reading from its options menu.':'Readings you move to Trash will appear here.'}</p></div>`;
-  return `<div class="content-wrap">${intro}${feature}${searchBar('Search your library…')}${indexStatus}<section class="list-section"><div class="section-heading"><h2>${search.trim()?`${filtered.length} result${filtered.length===1?'':'s'}`:'Saved articles'}</h2><div class="library-list-controls">${collectionControl}${filters}</div></div><div class="reading-list">${list}</div></section></div>`;
+  return `<div class="content-wrap">${intro}${feature}${searchBar('Search your library…')}<p class="library-keys-hint" aria-hidden="true"><span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>E</kbd> archive</span><span><kbd>⌘K</kbd> search passages, notes and commands</span><span><kbd>?</kbd> all shortcuts</span></p>${indexStatus}<section class="list-section"><div class="section-heading"><h2>${search.trim()?`${filtered.length} result${filtered.length===1?'':'s'}`:'Saved articles'}</h2><div class="library-list-controls">${collectionControl}${filters}</div></div><div class="reading-list">${list}</div></section></div>`;
 }
 
 function renderKeepingSearch() {
@@ -1682,7 +1684,6 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.target.id === 'passage-note-text' && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); closePassageNote(); return; }
   if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !event.metaKey && !event.ctrlKey && event.key.toLowerCase() === 'n' && selection) { event.preventDefault(); addMark('note'); return; }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (view === 'reader') route('library'); requestAnimationFrame(() => $('#library-search')?.focus()); }
   if (activeBookView && !$('#modal-root').children.length && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
     if (event.key === 'ArrowLeft') { event.preventDefault(); activeBookView.goLeft(); }
     if (event.key === 'ArrowRight') { event.preventDefault(); activeBookView.goRight(); }
@@ -1740,6 +1741,209 @@ for (const dialog of document.querySelectorAll('.reader-dialog')) {
     if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();
   });
 }
+
+/* ---- Keyboard layer: command bar, library cursor, reading shortcuts ---- */
+function saveFromCommand(raw) {
+  let url;try { url = new URL(raw.trim()); } catch { return; }
+  if (!/^https?:$/.test(url.protocol)) return;
+  const existing = store.readings.find(item => item.url === url.href && !item.id.startsWith('sample-'));
+  if (existing) { if (existing.trashedAt) readingOptions(existing.id);else route('reader', existing.id);return; }
+  importLink(url.href);
+}
+function commandCandidates(query) {
+  const q = query.trim(), out = [];
+  if (/^https?:\/\/\S+\.\S+/i.test(q)) {
+    const shown = q.replace(/^https?:\/\/(www\.)?/i, '');
+    out.push({group:'Save', always:true, icon:icon('plus',14), title:q, html:`Save <mark>${esc(shown.length > 52 ? shown.slice(0, 52) + '…' : shown)}</mark> to Kornu`, preview:{kicker:'New link', title:'Kornu fetches a clean reading copy and adds it to your library.', body:'Keep reading while it prepares. It will be ready on your iPad too.'}, run:() => saveFromCommand(q)});
+  }
+  const live = store.readings.filter(item => !item.trashedAt);
+  const byID = new Map(live.map(item => [item.id, item]));
+  for (const item of live) {
+    const progress = store.progress[item.id] || 0, count = marksFor(item.id).length;
+    out.push({group:'Readings', icon:icon('book',14), title:item.title, body:item.subtitle, meta:item.source,
+      preview:{kicker:`${item.source} · ${minutes(item)} min read${item.archivedAt ? ' · Archived' : ''}`, title:item.title, body:item.subtitle || '', progress, extra:count ? `${count} mark${count === 1 ? '' : 's'}` : ''},
+      run:() => route('reader', item.id)});
+  }
+  for (const mark of store.marks) {
+    const item = byID.get(mark.readingID);if (!item) continue;
+    const text = mark.note?.trim() || mark.quote;
+    out.push({group:'Passages and notes', icon:icon(mark.kind === 'note' ? 'message-square-text' : mark.kind === 'underline' ? 'underline' : 'highlighter',14), title:text, body:`${mark.quote} ${mark.note || ''}`, meta:item.title,
+      preview:{kicker:`${markNames[mark.kind] || 'Mark'} · ${item.title}`, quote:mark.quote, body:mark.note || ''},
+      run:() => { jumpTo(mark.id);if (mark.kind === 'note' && view === 'reader' && readerID === mark.readingID) requestAnimationFrame(() => openPassageNote(mark)); }});
+  }
+  if (q.length > 2) {
+    let found = 0;
+    for (const item of live) {
+      const paragraphs = item.paragraphs?.length ? item.paragraphs : searchSnapshots.get(item.id)?.paragraphs || [];
+      for (let index = 0; index < paragraphs.length && found < 6; index++) {
+        if (!paragraphs[index].toLowerCase().includes(q.toLowerCase())) continue;
+        found++;
+        out.push({group:'Passages and notes', icon:icon('quote',14), title:snippet(paragraphs[index], q, 40), meta:item.title,
+          preview:{kicker:`Passage · ${item.title}`, quote:snippet(paragraphs[index], q, 160)},
+          run:() => { pendingSearchHit = {readingID:item.id, type:'paragraph', paragraphIndex:index};if (view === 'reader' && readerID === item.id) applySearchHit();else route('reader', item.id); }});
+        break;
+      }
+    }
+  }
+  const inReader = view === 'reader' && reading() && reading().kind !== 'book';
+  const actions = [
+    ['Add a link', 'plus', () => addModal(), ['A']],
+    inReader && ['Write a note here', 'message-square-text', () => quickNote(), ['N']],
+    inReader && ['Note about this whole reading', 'notebook-pen', () => articleNoteModal()],
+    inReader && ['Next section', 'chevron-right', () => jumpSection(1), [']']],
+    inReader && ['Focus reading', 'book', () => toggleReadingFocus(), ['F']],
+    inReader && ['Export this reading’s notes', 'download', () => exportNotes(readerID)],
+    ['Go to library', 'book', () => route('library'), ['G', 'L']],
+    ['Go to inbox', 'inbox', () => route('inbox'), ['G', 'I']],
+    ['Go to notebook', 'notebook-pen', () => route('marks'), ['G', 'N']],
+    [appearance === 'dark' ? 'Switch to light appearance' : 'Switch to dark appearance', 'settings', () => $('#appearance-dark').click()],
+    ['Keyboard shortcuts', 'settings', () => showShortcuts(), ['?']]
+  ].filter(Boolean);
+  for (const [title, symbol, run, keys] of actions) out.push({group:'Actions', icon:icon(symbol,14), title, keys, run});
+  return out;
+}
+const commandBar = createCommandBar({candidates:commandCandidates, app:$('#app')});
+document.addEventListener('click', event => { if (event.target.closest?.('[data-command-open]')) { event.preventDefault();commandBar.open(); } });
+
+const shortcutSheet = document.createElement('div');
+shortcutSheet.className = 'shortcut-sheet';shortcutSheet.hidden = true;
+const key = (...keys) => `<span>${keys.map(k => `<kbd>${k}</kbd>`).join('')}</span>`;
+shortcutSheet.innerHTML = `<div class="shortcut-card" role="dialog" aria-modal="true" aria-labelledby="shortcut-title" tabindex="-1"><h2 id="shortcut-title">Keyboard shortcuts</h2>
+  <h3>Everywhere</h3><div class="shortcut-row"><span>Search and commands</span>${key('⌘','K')}</div><div class="shortcut-row"><span>Add a link</span>${key('A')}</div>
+  <div class="shortcut-row"><span>Library, inbox, notebook</span>${key('G','L')}</div><div class="shortcut-row"><span>Show this sheet</span>${key('?')}</div>
+  <h3>Library</h3><div class="shortcut-row"><span>Move</span>${key('J','K')}</div><div class="shortcut-row"><span>Open</span>${key('↵')}</div>
+  <div class="shortcut-row"><span>Archive</span>${key('E')}</div><div class="shortcut-row"><span>Search the library</span>${key('/')}</div>
+  <h3>Reading</h3><div class="shortcut-row"><span>Highlight selection</span>${key('H')}</div><div class="shortcut-row"><span>Underline selection</span>${key('U')}</div>
+  <div class="shortcut-row"><span>Note on selection, or here</span>${key('N')}</div><div class="shortcut-row"><span>Save note</span>${key('⌘','↵')}</div>
+  <div class="shortcut-row"><span>Next or previous section</span>${key(']','[')}</div><div class="shortcut-row"><span>Back to where you were</span>${key('B')}</div>
+  <div class="shortcut-row"><span>Focus reading</span>${key('F')}</div><div class="shortcut-row"><span>Back to library</span>${key('G','L')}</div></div>`;
+document.body.append(shortcutSheet);
+let shortcutOrigin = null;
+function showShortcuts() { shortcutOrigin = document.activeElement;shortcutSheet.hidden = false;$('#app').inert = true;shortcutSheet.querySelector('.shortcut-card').focus(); }
+function hideShortcuts() { shortcutSheet.hidden = true;$('#app').inert = false;shortcutOrigin?.focus?.({preventScroll:true});shortcutOrigin = null; }
+shortcutSheet.addEventListener('pointerdown', event => { if (event.target === shortcutSheet) hideShortcuts(); });
+
+/* Library cursor: a single surface glides to the focused or hovered row. */
+function moveRowCursor(row, instant = false) {
+  const list = row?.closest('.reading-list');if (!list) return;
+  let cursor = list.querySelector(':scope > .row-cursor');
+  if (!cursor) { cursor = document.createElement('div');cursor.className = 'row-cursor';cursor.setAttribute('aria-hidden', 'true');list.prepend(cursor);instant = true; }
+  list.classList.add('has-cursor');
+  const wrap = row.closest('.reading-row-wrap') || row;
+  if (instant) cursor.style.transition = 'none';
+  cursor.style.transform = `translateY(${wrap.offsetTop}px)`;
+  cursor.style.height = `${wrap.offsetHeight}px`;
+  cursor.classList.add('visible');
+  if (instant) requestAnimationFrame(() => { cursor.style.transition = ''; });
+}
+function libraryRows() { return [...document.querySelectorAll('.reading-list .reading-row')]; }
+document.addEventListener('focusin', event => { const row = event.target.closest?.('.reading-list .reading-row');if (row) moveRowCursor(row); });
+document.addEventListener('pointerover', event => { if (event.pointerType === 'touch') return;const row = event.target.closest?.('.reading-list .reading-row');if (row) moveRowCursor(row); });
+document.addEventListener('pointerleave', event => {
+  if (!event.target.matches?.('.reading-list')) return;
+  const focused = document.activeElement?.closest?.('.reading-list .reading-row');
+  if (focused) moveRowCursor(focused);else event.target.querySelector('.row-cursor')?.classList.remove('visible');
+}, true);
+function stepLibrary(direction) {
+  const rows = libraryRows();if (!rows.length) return;
+  const current = rows.indexOf(document.activeElement);
+  const next = rows[current < 0 ? (direction > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + direction))];
+  next.focus({preventScroll:true});next.scrollIntoView({block:'nearest'});
+}
+function archiveFocusedRow() {
+  const row = document.activeElement?.closest?.('.reading-list .reading-row');if (!row) return;
+  const id = row.dataset.open || row.dataset.searchOpen, rows = libraryRows(), index = rows.indexOf(row);
+  const wrap = row.closest('.reading-row-wrap');
+  const finish = () => {
+    moveReading(id, collection === 'archive' ? 'unarchive' : 'archive');
+    const after = libraryRows();
+    (after[Math.min(index, after.length - 1)])?.focus({preventScroll:true});
+  };
+  if (wrap && !matchMedia('(prefers-reduced-motion: reduce)').matches) { wrap.classList.add('leaving');setTimeout(finish, 200); } else finish();
+}
+
+/* Reading: write where you are, jump between sections, and return. */
+function paragraphInView() {
+  const scroller = readerScroller();if (!scroller) return null;
+  const edge = scroller.getBoundingClientRect().top + 48;
+  const paragraphs = [...scroller.querySelectorAll('[data-paragraph]')].filter(element => element.querySelector('.article-paragraph'));
+  const visible = paragraphs.find(element => element.getBoundingClientRect().bottom > edge);
+  return visible ? Number(visible.dataset.paragraph) : null;
+}
+function quickNote() {
+  const index = paragraphInView();
+  if (index === null || Number.isNaN(index)) { articleNoteModal();return; }
+  addParagraphNote(index);
+}
+let returnSpot = null, returnTimer = 0;
+const returnChip = document.createElement('div');
+returnChip.className = 'return-chip';returnChip.hidden = true;returnChip.setAttribute('role', 'status');
+returnChip.innerHTML = '<span>Jumped ahead.</span><button type="button">Back to where you were <kbd>B</kbd></button>';
+document.body.append(returnChip);
+returnChip.querySelector('button').addEventListener('click', () => returnToSpot());
+function rememberSpot() {
+  const scroller = readerScroller();if (!scroller) return;
+  if (!returnSpot) returnSpot = {id:readerID, position:captureReaderPosition(scroller)};
+  returnChip.hidden = false;clearTimeout(returnTimer);returnTimer = setTimeout(() => { returnChip.hidden = true; }, 8000);
+}
+function returnToSpot() {
+  const scroller = readerScroller();returnChip.hidden = true;
+  if (!returnSpot || !scroller || returnSpot.id !== readerID) { returnSpot = null;return; }
+  restoreReaderPosition(scroller, returnSpot.position);returnSpot = null;
+}
+window.addEventListener('hashchange', () => { returnSpot = null;returnChip.hidden = true; });
+function jumpSection(direction) {
+  const scroller = readerScroller();if (!scroller) return;
+  const headings = [...scroller.querySelectorAll('.body-heading')];if (!headings.length) return;
+  const edge = scroller.getBoundingClientRect().top + 72;
+  const current = headings.filter(element => element.getBoundingClientRect().top <= edge).length - 1;
+  const target = headings[Math.max(0, Math.min(headings.length - 1, current + direction))];
+  if (!target || (direction < 0 && current < 0)) return;
+  rememberSpot();
+  target.tabIndex = -1;target.focus({preventScroll:true});
+  target.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+}
+function sweepMark(id) {
+  requestAnimationFrame(() => document.querySelectorAll('#reading-paper [data-mark-ids]').forEach(element => {
+    if (!element.dataset.markIds.split(' ').includes(id)) return;
+    element.classList.remove('mark-arriving');void element.offsetWidth;element.classList.add('mark-arriving');
+    element.addEventListener('animationend', () => element.classList.remove('mark-arriving'), {once:true});
+  }));
+}
+
+let goPending = 0;
+document.addEventListener('keydown', event => {
+  if (event.isComposing || event.defaultPrevented) return;
+  const k = event.key, mod = event.metaKey || event.ctrlKey;
+  if (mod && k.toLowerCase() === 'k') { event.preventDefault();event.stopImmediatePropagation();commandBar.open();return; }
+  if (!shortcutSheet.hidden) { if (k === 'Escape' || k === '?') { event.preventDefault();event.stopImmediatePropagation();hideShortcuts(); }return; }
+  const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+  if (typing || mod || event.altKey || commandBar.isOpen() || $('#modal-root').children.length || $('.reader-dialog[open]') || !account) return;
+  if (goPending) {
+    clearTimeout(goPending);goPending = 0;
+    const target = {l:'library', i:'inbox', n:'marks'}[k.toLowerCase()];
+    if (target) { event.preventDefault();event.stopImmediatePropagation();route(target); }
+    return;
+  }
+  const handled = () => { event.preventDefault();event.stopImmediatePropagation(); };
+  if (k === '?') { handled();showShortcuts();return; }
+  if (k === 'g') { handled();goPending = setTimeout(() => { goPending = 0; }, 900);return; }
+  if (k === 'a') { handled();addModal();return; }
+  if (view === 'library') {
+    if (k === 'j' || k === 'ArrowDown' && document.activeElement?.closest?.('.reading-list')) { handled();stepLibrary(1); }
+    else if (k === 'k' || k === 'ArrowUp' && document.activeElement?.closest?.('.reading-list')) { handled();stepLibrary(-1); }
+    else if (k === 'e' && collection !== 'trash') { handled();archiveFocusedRow(); }
+    else if (k === '/') { handled();$('#library-search')?.focus(); }
+    return;
+  }
+  if (view !== 'reader' || !reading() || reading().kind === 'book') return;
+  if (selection && (k === 'h' || k === 'u')) { handled();const kind = k === 'h' ? 'highlight' : 'underline';addMark(kind);const mark = store.marks.at(-1);if (mark?.kind === kind) sweepMark(mark.id);return; }
+  if (k === 'n' && !selection && !openNoteID) { handled();quickNote();return; }
+  if (k === ']') { handled();jumpSection(1);return; }
+  if (k === '[') { handled();jumpSection(-1);return; }
+  if (k === 'b' && returnSpot) { handled();returnToSpot();return; }
+  if (k === 'f') { handled();toggleReadingFocus(); }
+}, true);
 
 render();
 preloadCovers();

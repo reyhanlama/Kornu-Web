@@ -8,6 +8,7 @@ import {extractArticle} from './article.js';
 import {dictionaryWord} from './public/dictionary.js';
 import * as library from './public/library.js';
 import * as transfer from './public/transfer.js';
+import * as command from './public/command.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
 const html = await readFile(new URL('./public/index.html',import.meta.url),'utf8');
@@ -42,7 +43,7 @@ async function app(t, {savedMarks=[mark],storage=null,remoteRows=null,narrow=fal
   const uploads=[];let rejectSave=false;let authCallback;
   const snapshots=new Map(),assets=new Map(),books=new Map();
   const remote=structuredClone(remoteRows || [{reading_id:item.id,revision:1,data:{item,marks:savedMarks,progress:0,articleNote:''}}]);
-  w.__deps={...library,...transfer,icon,readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition,dictionaryWord,lookupDefinition:dictionaryLookup,
+  w.__deps={...library,...transfer,...command,icon,readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition,dictionaryWord,lookupDefinition:dictionaryLookup,
     putSnapshot:async(id,value)=>snapshots.set(id,value),getSnapshot:async id=>snapshotLookup(id,snapshots),
     putAsset:async(key,blob)=>assets.set(key,blob),getAsset:async key=>assetLookup(key,assets),putBook:async(key,blob)=>books.set(key,blob),getBook:async key=>books.get(key),
     stageRestoreFiles:async(entries,prefix)=>{await stageRestoreHook();for(const entry of entries){if(entry.snapshot)snapshots.set(prefix+'snapshot:'+entry.item.id,entry.snapshot);for(const asset of entry.assets)assets.set(prefix+'asset:'+asset.key,asset.blob);if(entry.book)books.set(prefix+'book:'+entry.item.id,entry.book.blob);}},

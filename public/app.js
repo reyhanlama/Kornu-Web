@@ -421,7 +421,7 @@ function switchAccount(user) {
   returnToReading = null;
   activePassageID = null;
   focusReading = false;
-  showReaderMarks = view === 'reader' && !matchMedia('(max-width:820px)').matches;
+  showReaderMarks = view === 'reader' && !matchMedia('(max-width:820px)').matches && !matchMedia('(min-width:1280px)').matches;
   if (view !== 'reader') location.hash = '#/' + view;
   render();
   preloadCovers();
@@ -472,7 +472,11 @@ function readingRow(item) {
   const progress=store.progress[item.id] || 0,count=marksFor(item.id).length;
   const status=item.status==='ready' ? progress>=100?'Finished':progress>0?'In progress':'Not started' : item.status==='preparing'?'Preparing…':'Needs review';
   const hit=search.trim() && libraryHits.get(item.id);
-  return `<div class="reading-row-wrap"><button class="reading-row ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="row-thumbnail" aria-hidden="true">${featureSource(item)?`<img src="${esc(featureSource(item))}" alt="" loading="lazy">`:icon('book',21)}</span><span class="row-main"><strong>${esc(item.title)}</strong><span class="row-source">${esc(item.source)}<span class="row-reading-time">${minutes(item)} min read</span></span><span class="row-detail ${hit?'search-snippet':''}">${esc(hit?.text || item.subtitle || 'Saved to your reading space')}</span>${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="row-meta"><span class="status-pill">${status}</span>${count?`<small>${count} mark${count===1?'':'s'}</small>`:''}</span><span class="row-arrow">${icon('arrow',19)}</span></button><button class="reading-options" data-reading-options="${esc(item.id)}" aria-label="Options for ${esc(item.title)}">${icon('dots',18)}</button></div>`;
+  return `<div class="reading-row-wrap"><button class="reading-row ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="row-thumbnail" aria-hidden="true">${featureSource(item)?`<img src="${esc(featureSource(item))}" alt="" loading="lazy">`:icon('book',21)}</span><span class="row-main"><strong>${esc(item.title)}</strong><span class="row-source">${esc(item.source)}<span class="row-reading-time">${minutes(item)} min read</span></span><span class="row-detail ${hit?'search-snippet':''}">${esc(hit?.text || item.subtitle || 'Saved to your reading space')}</span>${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="row-meta">${progressRing(progress)}<span class="row-meta-copy"><span class="status-pill">${status}</span>${count?`<small>${count} mark${count===1?'':'s'}</small>`:''}</span></span><span class="row-arrow">${icon('arrow',19)}</span></button><button class="reading-options" data-reading-options="${esc(item.id)}" aria-label="Options for ${esc(item.title)}">${icon('dots',18)}</button></div>`;
+}
+function progressRing(progress,size=34) {
+  const r=size/2-3,c=2*Math.PI*r,p=Math.max(0,Math.min(100,progress||0));
+  return `<span class="progress-ring" data-done="${p>=100}" aria-hidden="true"><svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><circle cx="${size/2}" cy="${size/2}" r="${r}" class="ring-track"/><circle cx="${size/2}" cy="${size/2}" r="${r}" class="ring-fill" stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${size/2} ${size/2})"/></svg>${p>=100?icon('check',13):`<b>${p}</b>`}</span>`;
 }
 function abstractCover() {return `<span class="continue-art" aria-hidden="true">${icon('book',28)}</span>`;}
 
@@ -490,9 +494,15 @@ function libraryPanel() {
   const featured=collection==='active' && !search.trim() && filter==='all' && (ready.find(item=>item.id===readerID && store.progress[item.id]>0 && store.progress[item.id]<100) || ready.find(item=>store.progress[item.id]>0 && store.progress[item.id]<100));
   const title={active:'Library',archive:'Archive',trash:'Trash'}[collection];
   const description=collection==='trash'?'Readings stay here until you restore them.':collection==='archive'?'Put away, with your thoughts intact.':`${ready.length} saved article${ready.length===1?'':'s'}.`;
-  const intro=`<div class="page-heading"><div><div class="library-personal-label">${esc(profileName())}'s reading space</div><h1>${title}</h1><p>${description}</p></div><button class="primary-button library-add" data-action="add">${icon('plus',17)} Add a link</button></div>`;
+  const hour=new Date().getHours(),greeting=hour<5?'Reading late':hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
+  const firstName=String(profileName()).split(/\s+/)[0];
+  const inProgress=ready.filter(item=>(store.progress[item.id]||0)>0 && (store.progress[item.id]||0)<100).length;
+  const markTotal=store.marks.filter(mark=>ready.some(item=>item.id===mark.readingID)).length;
+  const minutesLeft=ready.reduce((sum,item)=>sum+Math.round(minutes(item)*(100-(store.progress[item.id]||0))/100),0);
+  const stats=collection==='active'?`<p class="library-stats"><span><b>${ready.length}</b> saved</span><span><b>${inProgress}</b> in progress</span><span><b>${markTotal}</b> marks and notes</span><span><b>${minutesLeft}</b> min left to read</span></p>`:`<p class="library-stats"><span>${description}</span></p>`;
+  const intro=`<div class="page-heading library-hero"><div><div class="library-personal-label">${collection==='active'?`${greeting}, ${esc(firstName)}`:`${esc(profileName())}'s reading space`}</div><h1>${title}</h1>${stats}</div><div class="library-hero-actions"><button class="library-command" data-command-open>${icon('search',15)}<span>Search everything</span><kbd>⌘K</kbd></button><button class="primary-button library-add" data-action="add">${icon('plus',17)} Add a link</button></div></div>`;
   const collectionControl=`<label class="status-filter collection-filter">Show <select id="library-collection" aria-label="Library collection">${[['active','Active'],['archive','Archive'],['trash','Trash']].map(([key,label])=>`<option value="${key}" ${collection===key?'selected':''}>${label}</option>`).join('')}</select></label>`;
-  const feature=featured?`<section class="continue-section"><button class="continue-reading" data-open="${esc(featured.id)}">${featureSource(featured)?`<img class="continue-cover" src="${esc(featureSource(featured))}" alt="" loading="lazy">`:abstractCover()}<span class="continue-copy"><strong>${esc(featured.title)}</strong><span class="continue-source">${esc(featured.source)}</span><span class="continue-progress"><span class="progress-track"><span style="width:${store.progress[featured.id]}%"></span></span><span>${store.progress[featured.id]}% read</span></span></span></button></section>`:'';
+  const feature=featured?`<section class="continue-section"><button class="continue-reading" data-open="${esc(featured.id)}">${featureSource(featured)?`<img class="continue-cover" src="${esc(featureSource(featured))}" alt="" loading="lazy">`:abstractCover()}<span class="continue-copy"><strong>${esc(featured.title)}</strong><span class="continue-source">${esc(featured.source)}</span><span class="continue-progress"><span class="progress-track"><span style="width:${store.progress[featured.id]}%"></span></span><span>${store.progress[featured.id]}% read</span></span>${(()=>{const last=marksFor(featured.id).slice().sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)))[0];return last?`<span class="continue-last"><span>Your last ${esc((markNames[last.kind]||'mark').toLowerCase())}</span>${esc(last.note?.trim()||last.quote)}</span>`:'';})()}<span class="continue-cta">Continue ${icon('arrow',16)}</span></span></button></section>`:'';
   const filters=`<label class="status-filter">Status <select id="status-filter" aria-label="Filter by reading status">${[['all','All'],['unread','Not started'],['reading','In progress'],['finished','Finished']].map(([key,label])=>`<option value="${key}" ${filter===key?'selected':''}>${label}</option>`).join('')}</select></label>`;
   const others=featured?filtered.filter(item=>item.id!==featured.id):filtered;
   const indexStatus=search.trim() && indexingIDs.size?`<p class="library-search-status" role="status">Searching saved article text… ${indexingIDs.size} remaining.</p>`:search.trim() && indexingErrors.size?`<p class="library-search-status" role="status">Some article text is unavailable on this device. <button data-action="retry-search">Try again</button></p>`:'';
@@ -740,6 +750,7 @@ function refreshReaderNotes() {
   syncReaderUI();
   restoreReaderPosition(readerScroller(),position);
   emphasizeMarks();
+  scheduleMargin();
 }
 
 function refreshParagraph(index) {
@@ -749,6 +760,7 @@ function refreshParagraph(index) {
   const block = item.blocks?.find(block => block.index === index);
   element.innerHTML = markedText(item, item.paragraphs[index], index, block?.html);
   emphasizeMarks();
+  scheduleMargin();
 }
 
 function articleBlock(item, block) {
@@ -1021,6 +1033,7 @@ function render() {
       origin?.focus({preventScroll:true});window.scrollTo({top:journey.y,behavior:'instant'});
     });
   }
+  if (view === 'reader') { scheduleMargin();document.fonts?.ready.then(scheduleMargin); }
   lastRenderedView=view;
   lastRenderedReader = view === 'reader' ? readerID : null;
 }
@@ -1723,7 +1736,7 @@ window.addEventListener('hashchange', () => {
   annotationKind = null;
   returnToReading = null;
   activePassageID = null;
-  showReaderMarks = view === 'reader' && !matchMedia('(max-width:820px)').matches;
+  showReaderMarks = view === 'reader' && !matchMedia('(max-width:820px)').matches && !matchMedia('(min-width:1280px)').matches;
   window.scrollTo({ top: 0, behavior: 'instant' }); render(); importPendingClip();
 });
 
@@ -1944,6 +1957,74 @@ document.addEventListener('keydown', event => {
   if (k === 'b' && returnSpot) { handled();returnToSpot();return; }
   if (k === 'f') { handled();toggleReadingFocus(); }
 }, true);
+
+
+/* Margin: notes live beside the paragraph they belong to, and a spine shows how far you've read. */
+let marginObserver = null, marginFrame = 0;
+function scheduleMargin() { if (typeof requestAnimationFrame !== 'function') return;cancelAnimationFrame?.(marginFrame);marginFrame = requestAnimationFrame(layoutMargin); }
+function layoutMargin() {
+  const paper = $('#reading-paper'), item = reading();
+  if (!paper || view !== 'reader' || !item || item.kind === 'book' || !item.paragraphs) return;
+  let rail = paper.querySelector(':scope > .margin-rail'), spine = paper.querySelector(':scope > .reading-spine');
+  if (!spine) {
+    spine = document.createElement('div');spine.className = 'reading-spine';spine.setAttribute('aria-hidden', 'true');
+    spine.innerHTML = '<div class="spine-track"><div class="spine-fill"></div></div>';paper.prepend(spine);
+  }
+  if (!rail) { rail = document.createElement('aside');rail.className = 'margin-rail';rail.setAttribute('aria-label', 'Notes in the margin');paper.append(rail); }
+  if (typeof ResizeObserver === 'function' && (!marginObserver || marginObserver.paper !== paper)) {
+    marginObserver?.disconnect();
+    marginObserver = new ResizeObserver(scheduleMargin);marginObserver.paper = paper;
+    for (const part of paper.querySelectorAll(':scope > .article-head, :scope > .article-body')) marginObserver.observe(part);
+  }
+  updateSpine();
+  if (!rail.getClientRects().length) { rail.innerHTML = '';rail.dataset.markup = '';return; }
+  const groups = new Map();
+  for (const mark of marksFor(item.id)) {
+    if (!groups.has(mark.paragraphIndex)) groups.set(mark.paragraphIndex, []);
+    groups.get(mark.paragraphIndex).push(mark);
+  }
+  const railTop = rail.getBoundingClientRect().top, entries = [];
+  for (const [index, marks] of groups) {
+    const paragraph = paper.querySelector(`[data-paragraph="${index}"]`);if (!paragraph) continue;
+    const top = paragraph.getBoundingClientRect().top - railTop;
+    const notes = marks.filter(mark => mark.kind === 'note' && (mark.note?.trim() || mark.id === openNoteID));
+    for (const mark of notes) entries.push({top, html:`<button type="button" class="margin-note ${mark.id === openNoteID ? 'is-open' : ''}" data-edit-note="${esc(mark.id)}" data-mark-ids="${esc(mark.id)}" aria-label="Open note: ${esc((mark.note || '').slice(0, 80))}"><span class="margin-note-quote">${esc(mark.quote)}</span><span class="margin-note-text">${mark.note?.trim() ? esc(mark.note) : '<em>Writing…</em>'}</span></button>`});
+    const others = marks.filter(mark => mark.kind !== 'note');
+    if (others.length && !notes.length) entries.push({top, html:`<button type="button" class="margin-tick" data-jump="${esc(others[0].id)}" data-mark-ids="${esc(others.map(mark => mark.id).join(' '))}" aria-label="${others.length} mark${others.length === 1 ? '' : 's'} on this passage"><i data-kind="${esc(others[0].kind)}"></i>${others.length > 1 ? `<span>${others.length}</span>` : ''}</button>`});
+  }
+  entries.sort((a, b) => a.top - b.top);
+  const markup = entries.map(entry => entry.html).join('');
+  const fresh = rail.dataset.markup !== markup;
+  if (fresh) { rail.innerHTML = markup;rail.dataset.markup = markup; }
+  let floor = 0;
+  [...rail.children].forEach((element, i) => {
+    const top = Math.max(entries[i].top, floor);
+    if (fresh) element.style.transition = 'none';
+    element.style.transform = `translateY(${Math.round(top)}px)`;
+    floor = top + element.offsetHeight + 10;
+  });
+  if (fresh) requestAnimationFrame(() => [...rail.children].forEach(element => { element.style.transition = ''; }));
+  emphasizeMarks();
+}
+function updateSpine() {
+  const paper = $('#reading-paper'), spine = paper?.querySelector(':scope > .reading-spine');if (!spine) return;
+  const max = paper.scrollHeight - paper.clientHeight, progress = max > 0 ? Math.min(1, Math.max(0, paper.scrollTop / max)) : 0;
+  spine.style.setProperty('--read', progress.toFixed(4));
+  const track = spine.querySelector('.spine-track');
+  const headings = [...paper.querySelectorAll('.body-heading')];
+  if (track.dataset.count !== String(headings.length) && max > 0) {
+    track.dataset.count = String(headings.length);
+    track.querySelectorAll('.spine-stop').forEach(stop => stop.remove());
+    for (const heading of headings) {
+      const stop = document.createElement('span');stop.className = 'spine-stop';
+      stop.style.top = `${Math.min(100, Math.max(0, (heading.offsetTop - paper.clientHeight * .2) / max * 100))}%`;
+      track.append(stop);
+    }
+  }
+  track.querySelectorAll('.spine-stop').forEach(stop => stop.classList.toggle('passed', parseFloat(stop.style.top) / 100 <= progress + .005));
+}
+document.addEventListener('scroll', event => { if (event.target === readerScroller()) updateSpine(); }, {passive:true, capture:true});
+window.addEventListener('resize', scheduleMargin);
 
 render();
 preloadCovers();

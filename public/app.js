@@ -189,6 +189,28 @@ const notify = (message) => {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('visible'), 3200);
 };
 
+/* Motion: one set of timings for the whole app (see the motion tokens in spread.css). */
+const cssEscape = value => globalThis.CSS?.escape ? globalThis.CSS.escape(String(value)) : String(value).replace(/["\\]/g, '\\$&');
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+let forceArrive = false, returningID = null, settledNoteID = null;
+// Page changes run as a view transition: a cover grows into the open page, and the page settles back onto its cover.
+function transitionView(update, from, to, fromID, toID) {
+  if (typeof document.startViewTransition !== 'function' || reducedMotion()) { update();return; }
+  const root = document.documentElement, named = [];
+  const name = (element) => { if (element) { element.style.viewTransitionName = 'kornu-sheet';named.push(element); } };
+  root.dataset.vt = to === 'reader' && from !== 'reader' ? 'open' : from === 'reader' && to !== 'reader' ? 'close' : 'swap';
+  if (root.dataset.vt === 'open') name(document.querySelector(`.cover[data-open="${cssEscape(toID || '')}"],.line[data-open="${cssEscape(toID || '')}"]`));
+  const transition = document.startViewTransition(() => {
+    named.splice(0).forEach(element => { element.style.viewTransitionName = ''; });
+    update();
+    if (root.dataset.vt === 'close' && fromID) {
+      const cover = document.querySelector(`.cover[data-open="${cssEscape(fromID)}"],.line[data-open="${cssEscape(fromID)}"]`);
+      if (cover && cover.getBoundingClientRect().bottom > 0 && cover.getBoundingClientRect().top < innerHeight) name(cover);
+    }
+  });
+  transition.finished.finally(() => { named.forEach(element => { element.style.viewTransitionName = ''; });delete root.dataset.vt; });
+}
+
 function route(next, id) {
   rememberPosition();
   if (view === 'library' && next !== 'library') {
@@ -475,12 +497,12 @@ function rowOptions(item) { return `<button class="reading-options" data-reading
 // A saved reading on the desk: a plain paper cover. The bookmark and the bottom edge say how far you got.
 function coverItem(item) {
   const progress=store.progress[item.id] || 0,count=marksFor(item.id).length;
-  return `<div class="reading-row-wrap cover-wrap"><button class="reading-row cover ${item.id===readerID?'selected':''}" data-tint="${coverTint(item)}" data-open="${esc(item.id)}" aria-label="${esc(item.title)}, ${esc(item.source)}${progress?`, ${progress}% read`:''}${count?`, ${count} mark${count===1?'':'s'}`:''}">${progress>0?'<i class="cover-bookmark" aria-hidden="true"></i>':''}<strong class="cover-title">${esc(item.title)}</strong><span class="cover-meta"><span>${esc(item.source)}</span><span>${minutes(item)} min${count?` · ${count} mark${count===1?'':'s'}`:''}</span></span><span class="cover-edge" aria-hidden="true"><i style="width:${progress}%"></i></span></button>${rowOptions(item)}</div>`;
+  return `<div class="reading-row-wrap cover-wrap ${item.id===returningID?'is-returning':''}"><button class="reading-row cover ${item.id===readerID?'selected':''}" data-tint="${coverTint(item)}" data-open="${esc(item.id)}" aria-label="${esc(item.title)}, ${esc(item.source)}${progress?`, ${progress}% read`:''}${count?`, ${count} mark${count===1?'':'s'}`:''}">${progress>0?'<i class="cover-bookmark" aria-hidden="true"></i>':''}<strong class="cover-title">${esc(item.title)}</strong><span class="cover-meta"><span>${esc(item.source)}</span><span>${minutes(item)} min${count?` · ${count} mark${count===1?'':'s'}`:''}</span></span><span class="cover-edge" aria-hidden="true"><i style="width:${progress}%"></i></span></button>${rowOptions(item)}</div>`;
 }
 // A reading as one line of type: title, then where it came from. Search hits show the matching words.
 function readingRow(item) {
   const hit=search.trim() && libraryHits.get(item.id),status=readingStatus(item);
-  return `<div class="reading-row-wrap line-wrap"><button class="reading-row line ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="line-main"><strong>${esc(item.title)}</strong>${hit?.text?`<span class="line-snippet">${esc(hit.text)}</span>`:''}${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="line-meta">${esc(item.source)}${status?` · ${esc(status)}`:''}</span></button>${rowOptions(item)}</div>`;
+  return `<div class="reading-row-wrap line-wrap ${item.id===returningID?'is-returning':''}"><button class="reading-row line ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="line-main"><strong>${esc(item.title)}</strong>${hit?.text?`<span class="line-snippet">${esc(hit.text)}</span>`:''}${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="line-meta">${esc(item.source)}${status?` · ${esc(status)}`:''}</span></button>${rowOptions(item)}</div>`;
 }
 
 function libraryPanel() {
@@ -1021,10 +1043,15 @@ function render() {
     if(cached){item.paragraphs=cached.paragraphs;item.blocks=cached.blocks || [];item.images=cached.images || [];}
     hydrateReading(item.id);
   }
+  document.body.dataset.arrive = String(forceArrive || lastRenderedView !== view);forceArrive = false;
+  // Keep the notebook page across re-renders of the same reading, so only what changed moves.
+  const keptRail = sameReader ? $('#reading-paper > .margin-rail') : null;
+  keptRail?.remove();
   if (view === 'reader') $('#app').innerHTML = readerView();
   else if (view === 'inbox') $('#app').innerHTML = inboxView();
   else if (view === 'marks') $('#app').innerHTML = marksView();
   else $('#app').innerHTML = libraryView();
+  if (keptRail && view === 'reader') $('#reading-paper')?.append(keptRail);
   document.body.dataset.reader = String(Boolean(readerScroller()));
   syncReaderUI();
   if (restoreNotebookPosition && view === 'marks') { restoreNotebookPosition = false;requestAnimationFrame(() => window.scrollTo({top:notebookPosition.y,behavior:'instant'})); }
@@ -1134,6 +1161,7 @@ function closePassageNote(resume = true) {
   }
   draftNoteID = null;
   openNoteID = null;
+  if (mark.note?.trim()) settledNoteID = mark.id;
   if (matchMedia('(max-width: 820px)').matches) showReaderMarks = false;
   refreshParagraph(mark.paragraphIndex);
   refreshReaderNotes();
@@ -1235,7 +1263,7 @@ function addMark(kind) {
   const mark = { id: uid(), readingID: readerID, kind, ...selection, note: '', createdAt: new Date().toISOString() };
   store.marks.push(mark); activePassageID = mark.id;hideSelection();
   if (kind === 'note') { draftNoteID = mark.id; openPassageNote(mark); }
-  else { save(readerID); render(); notify(`${markNames[kind]} saved.`); }
+  else { save(readerID); render(); sweepMark(mark.id); notify(`${markNames[kind]} saved.`); }
 }
 
 async function importLink(url, existingID = null, fromClip = false) {
@@ -1565,7 +1593,7 @@ document.addEventListener('click', (event) => {
     if (section && scroller) { scroller.scrollBy({top:section.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 24,behavior:'instant'});const heading = section.querySelector('.article-paragraph');heading.tabIndex=-1;heading.focus({preventScroll:true}); }
     syncReaderUI();return;
   }
-  if (target.dataset.notebookKind) { notebookKind = target.dataset.notebookKind; render(); document.querySelector(`[data-notebook-kind="${notebookKind}"]`)?.focus({preventScroll:true}); return; }
+  if (target.dataset.notebookKind) { notebookKind = target.dataset.notebookKind; forceArrive = true; render(); document.querySelector(`[data-notebook-kind="${notebookKind}"]`)?.focus({preventScroll:true}); return; }
   if (target.dataset.browseMark) { browseMark(Number(target.dataset.browseMark)); return; }
   if (target.dataset.annotationKind) { openAnnotationCategory(target.dataset.annotationKind); return; }
   if (target.dataset.route) { if (openNoteID) closePassageNote(false); hideSelection(); route(target.dataset.route); return; }
@@ -1619,7 +1647,7 @@ document.addEventListener('click', (event) => {
   else if (action === 'book-toc') { const toc = $('#book-toc'); if (toc) toc.hidden = !toc.hidden; }
   else if (action === 'book-prev') activeBookView?.prev();
   else if (action === 'book-next') activeBookView?.next();
-  else if (action === 'finish') { store.progress[readerID] = 100; save(readerID); notify('Marked as finished.'); }
+  else if (action === 'finish') { store.progress[readerID] = 100; save(readerID); target.classList.add('is-done');target.innerHTML = `Finished ${icon('check',15)}`;updateSpine(); notify('Marked as finished.'); }
   else if (action === 'backup') backup();
   else if(action==='restore-backup'){closeModal();$('#backup-file').value='';$('#backup-file').click();}
   else if(action==='confirm-restore')confirmRestore();
@@ -1627,7 +1655,7 @@ document.addEventListener('click', (event) => {
   else if(action==='retry-sync'){retryDelay=2000;flushCloudSync();}
   else if(action==='retry-search'){indexingErrors.clear();refreshProfile().then(()=>{indexLibrary();renderKeepingSearch();});}
   else if(action==='export-notebook')exportNotes();
-  else if(action==='undo-collection' && collectionUndo?.generation===accountGeneration){const previous=collectionUndo;collectionUndo=null;const item=store.readings.find(item=>item.id===previous.id);if(item){item.archivedAt=previous.archivedAt;item.trashedAt=previous.trashedAt;save(item.id);render();notify('Library change undone.');}}
+  else if(action==='undo-collection' && collectionUndo?.generation===accountGeneration){const previous=collectionUndo;collectionUndo=null;const item=store.readings.find(item=>item.id===previous.id);if(item){item.archivedAt=previous.archivedAt;item.trashedAt=previous.trashedAt;save(item.id);returningID=item.id;render();returningID=null;notify('Library change undone.');}}
 });
 
 document.addEventListener('submit', (event) => {
@@ -1646,7 +1674,7 @@ document.addEventListener('submit', (event) => {
 document.addEventListener('input', (event) => {
   if (event.target.id === 'passage-note-text') {
     const mark = store.marks.find((entry) => entry.id === event.target.closest('[data-note-id]')?.dataset.noteId);
-    if (mark) { mark.note = event.target.value; scheduleMargin(); const stored = save(mark.readingID); $('.passage-note-status').setAttribute('data-cloud-status',''); $('.passage-note-status').textContent = stored ? cloudStatus : 'Couldn’t save on this device · keep this tab open';const count=$('.desk-total');if(count) count.textContent=marksFor(readerID).length; }
+    if (mark) { mark.note = event.target.value; scheduleMargin(); const tick = $('.note-save-indicator');if (tick) { tick.classList.remove('is-saved');clearTimeout(tick.timer);tick.timer = setTimeout(() => tick.classList.add('is-saved'), 550); } const stored = save(mark.readingID); $('.passage-note-status').setAttribute('data-cloud-status',''); $('.passage-note-status').textContent = stored ? cloudStatus : 'Couldn’t save on this device · keep this tab open';const count=$('.desk-total');if(count) count.textContent=marksFor(readerID).length; }
   }
   if (event.target.id === 'library-search') {
     search = event.target.value;
@@ -1748,6 +1776,7 @@ window.addEventListener('hashchange', () => {
   pendingClipURL = clipFromHash() || pendingClipURL;
   if (pendingClipURL) sessionStorage.setItem('kornu.pendingClip', pendingClipURL);
   const parts = location.hash.split('/');
+  const fromView = view, fromID = readerID;
   view = ['inbox', 'library', 'marks', 'reader'].includes(parts[1]) ? parts[1] : 'library';
   readerID = view === 'reader' ? parts[2] : null;
   selection = null; $('#selection-menu').hidden = true;
@@ -1756,12 +1785,13 @@ window.addEventListener('hashchange', () => {
   returnToReading = null;
   activePassageID = null;
   showReaderMarks = false;
-  window.scrollTo({ top: 0, behavior: 'instant' }); render(); importPendingClip();
+  transitionView(() => { window.scrollTo({ top: 0, behavior: 'instant' }); render(); }, fromView, view, fromID, readerID); importPendingClip();
 });
 
 $('#appearance-dark').addEventListener('click', () => {
   appearance = appearance === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = appearance;
+  const apply = () => { document.documentElement.dataset.theme = appearance; };
+  if (typeof document.startViewTransition === 'function' && !reducedMotion()) { document.documentElement.dataset.vt = 'theme';document.startViewTransition(apply).finished.finally(() => delete document.documentElement.dataset.vt); } else apply();
   $('#appearance-dark').setAttribute('aria-checked',String(appearance === 'dark'));
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content',appearance === 'dark' ? '#0f0e0d' : '#e9e5dc');
   try { localStorage.setItem('kornu.appearance.v1',appearance); } catch { notify('Appearance changed for this visit only.'); }
@@ -1969,7 +1999,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (view !== 'reader' || !reading() || reading().kind === 'book') return;
-  if (selection && (k === 'h' || k === 'u')) { handled();const kind = k === 'h' ? 'highlight' : 'underline';addMark(kind);const mark = store.marks.at(-1);if (mark?.kind === kind) sweepMark(mark.id);return; }
+  if (selection && (k === 'h' || k === 'u')) { handled();const kind = k === 'h' ? 'highlight' : 'underline';addMark(kind);return; }
   if (k === 'n' && !selection && !openNoteID) { handled();quickNote();return; }
   if (k === ']') { handled();jumpSection(1);return; }
   if (k === '[') { handled();jumpSection(-1);return; }
@@ -2035,7 +2065,17 @@ function layoutMargin() {
   }
   const markup = entries.map(entry => entry.html).join('');
   const fresh = list.dataset.markup !== markup;
-  if (fresh) { list.innerHTML = markup;list.dataset.markup = markup; }
+  if (fresh) {
+    const first = list.dataset.markup === undefined, seen = new Set((list.dataset.seen || '').split(' '));
+    list.innerHTML = markup;list.dataset.markup = markup;
+    [...list.children].forEach((element, i) => {
+      const id = element.dataset.markIds;
+      if (first) { element.classList.add('is-first');element.style.animationDelay = `${Math.min(i, 8) * 45 + 120}ms`; }
+      else if (id && !seen.has(id)) element.classList.add('is-new');
+    });
+    list.dataset.seen = [...list.children].map(element => element.dataset.markIds).join(' ');
+  }
+  if (settledNoteID) { const settled = list.querySelector(`.margin-note[data-mark-ids="${cssEscape(settledNoteID)}"]`);if (settled) { settled.classList.remove('is-settled');void settled.offsetWidth;settled.classList.add('is-settled'); }settledNoteID = null; }
   if (editor) {
     const slot = list.querySelector('.margin-editor');
     if (slot && slot.firstElementChild !== editor) {

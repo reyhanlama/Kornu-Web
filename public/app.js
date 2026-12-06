@@ -582,26 +582,35 @@ function inboxView() {
     <section class="desk-section"><h2>Recently saved</h2>${recent.length ? `<div class="reading-list lines">${recent.map(readingRow).join('')}</div>` : empty('No matches.', 'Try other words.')}</section></div>`, 'Inbox');
 }
 
-// Notebook: everything you marked, gathered by reading and kept in reading order, on one ruled page.
+// Notebook: the place to find a passage again. A clear title, a real search field, filters with counts,
+// and passages grouped under the reading they came from, newest reading first.
 function marksView() {
   const matching = store.marks.filter((mark) => {
     const item = visibleReadings().find((entry) => entry.id === mark.readingID);
     if (!item) return false;
+    if (mark.kind === 'note' && !mark.note?.trim() && mark.id === draftNoteID) return false;
     return matchesSearch(`${mark.quote} ${mark.note || ''} ${item?.title || ''}`,search);
   }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const results = matching.filter(mark => notebookKind === 'all' || mark.kind === notebookKind);
+  const readingCount = new Set(results.map(mark => mark.readingID)).size;
   const categories = [{kind:'all',label:'All'}, ...annotationKinds];
-  const filters = `<nav class="notebook-filters desk-tabs" aria-label="Filter saved passages">${categories.map(({kind,label}) => `<button type="button" data-notebook-kind="${kind}" aria-pressed="${notebookKind === kind}"><span>${label}</span><span class="notebook-filter-count">${kind === 'all' ? matching.length : matching.filter(mark => mark.kind === kind).length}</span></button>`).join('')}</nav>`;
+  const filters = `<nav class="notebook-filters nb-filters" aria-label="Filter saved passages">${categories.map(({kind,label}) => `<button type="button" data-notebook-kind="${kind}" aria-pressed="${notebookKind === kind}">${label}<span class="notebook-filter-count">${kind === 'all' ? matching.length : matching.filter(mark => mark.kind === kind).length}</span></button>`).join('')}</nav>`;
   const groups = new Map();
   for (const mark of results) { if (!groups.has(mark.readingID)) groups.set(mark.readingID, []);groups.get(mark.readingID).push(mark); }
-  const page = [...groups].map(([id, marks]) => {
+  const kindIcon = kind => icon(annotationKinds.find(entry => entry.kind === kind)?.symbol || 'mark', 14);
+  const list = [...groups].map(([id, marks]) => {
     const item = store.readings.find(entry => entry.id === id);
     const ordered = marks.slice().sort((a, b) => a.paragraphIndex - b.paragraphIndex || a.start - b.start);
-    return `<section class="nb-reading"><header class="nb-reading-head"><button class="nb-reading-title" data-open="${esc(id)}">${esc(item?.title || 'Reading')}</button><span>${esc(item?.source || '')} · ${marks.length} ${marks.length === 1 ? 'passage' : 'passages'}</span></header>${ordered.map(mark => `<button class="mark-result nb-entry" data-mark-style="${esc(mark.kind)}" data-kind="${esc(mark.kind)}" data-jump="${esc(mark.id)}" aria-label="${esc(markNames[mark.kind] || 'Mark')} from ${esc(item?.title || 'reading')}: ${esc(mark.quote.slice(0, 80))}"><span class="nb-quote">${esc(mark.quote)}</span>${mark.note ? `<span class="nb-note">${esc(mark.note)}</span>` : ''}<time class="nb-date" datetime="${esc(mark.createdAt)}">${esc(markNames[mark.kind] || 'Mark')} · ${day(mark.createdAt)}</time></button>`).join('')}</section>`;
+    return `<section class="nb-group" aria-label="${esc(item?.title || 'Reading')}"><header class="nb-group-head"><div><h2>${esc(item?.title || 'Reading')}</h2><span>${esc(item?.source || '')} · ${marks.length} ${marks.length === 1 ? 'passage' : 'passages'}</span></div><button class="nb-open-reading" data-open="${esc(id)}">Open reading ${icon('arrow',14)}</button></header>
+      <div class="nb-cards">${ordered.map(mark => `<button class="mark-result nb-card" data-kind="${esc(mark.kind)}" data-jump="${esc(mark.id)}"><span class="nb-card-meta"><span class="nb-kind">${kindIcon(mark.kind)}${esc(markNames[mark.kind] || 'Mark')}</span><time datetime="${esc(mark.createdAt)}">${day(mark.createdAt)}</time></span><span class="nb-card-quote">${esc(mark.quote)}</span>${mark.note?.trim() ? `<span class="nb-card-note">${esc(mark.note)}</span>` : ''}<span class="nb-card-go">Show in reading ${icon('arrow',13)}</span></button>`).join('')}</div></section>`;
   }).join('');
-  const empty = `<div class="nb-empty"><strong>${search || notebookKind !== 'all' ? 'Nothing matches.' : 'Your notebook is empty.'}</strong><p>${search || notebookKind !== 'all' ? 'Try other words or another filter.' : 'Highlight a line or write beside a passage while you read, and it gathers here.'}</p>${search || notebookKind !== 'all' ? '' : '<button data-route="library">Go to your desk</button>'}</div>`;
-  return shell(`<div class="content-wrap desk-library desk-notebook"><header class="desk-head"><h1 class="visually-hidden">Notebook</h1>${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}${deskSearch('Find a passage or thought')}${filters}<button class="notebook-export" data-action="export-notebook" ${results.length ? '' : 'disabled'}>Export</button></header>
-    <div class="nb-page">${page || empty}</div></div>`, 'Notebook');
+  const filtered = search.trim() || notebookKind !== 'all';
+  const empty = `<div class="nb-empty"><strong>${filtered ? 'Nothing matches.' : 'Nothing saved yet.'}</strong><p>${filtered ? 'Try other words, or choose All.' : 'Highlight a line or write a note while you read. Everything you mark is collected here.'}</p>${filtered ? '' : '<button class="nb-open-reading" data-route="library">Go to your library</button>'}</div>`;
+  const summary = results.length ? `${results.length} ${results.length === 1 ? 'passage' : 'passages'} from ${readingCount} ${readingCount === 1 ? 'reading' : 'readings'}` : '';
+  return shell(`<div class="content-wrap desk-library desk-notebook">${notebookReturnID ? `<button class="notebook-back" data-open="${esc(notebookReturnID)}">${icon('back',14)} Back to reading</button>` : ''}
+    <header class="nb-head"><div><h1>Notebook</h1><p>${summary || 'Your highlights, underlines and notes'}</p></div><button class="nb-export" data-action="export-notebook" ${results.length ? '' : 'disabled'}>${icon('download',14)} Export</button></header>
+    <div class="nb-tools"><label class="nb-search">${icon('search',16)}<input id="library-search" type="search" placeholder="Search passages and notes" value="${esc(search)}" autocomplete="off"></label>${filters}</div>
+    ${list || empty}</div>`, 'Notebook');
 }
 
 function noteNumber(mark) {

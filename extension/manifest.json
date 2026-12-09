@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kornu Clipper",
   "description": "Save articles to your Kornu reading library.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "permissions": ["activeTab", "storage", "scripting"],
   "host_permissions": ["https://kornu.netlify.app/*", "http://127.0.0.1/*", "http://localhost/*"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

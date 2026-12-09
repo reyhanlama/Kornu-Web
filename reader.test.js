@@ -8,6 +8,7 @@ import {extractArticle} from './article.js';
 import {dictionaryWord} from './public/dictionary.js';
 import * as library from './public/library.js';
 import * as transfer from './public/transfer.js';
+import * as command from './public/command.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
 const html = await readFile(new URL('./public/index.html',import.meta.url),'utf8');
@@ -42,7 +43,7 @@ async function app(t, {savedMarks=[mark],storage=null,remoteRows=null,narrow=fal
   const uploads=[];let rejectSave=false;let authCallback;
   const snapshots=new Map(),assets=new Map(),books=new Map();
   const remote=structuredClone(remoteRows || [{reading_id:item.id,revision:1,data:{item,marks:savedMarks,progress:0,articleNote:''}}]);
-  w.__deps={...library,...transfer,icon,readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition,dictionaryWord,lookupDefinition:dictionaryLookup,
+  w.__deps={...library,...transfer,...command,icon,readingOutline,markFitsParagraph,captureReaderPosition,restoreReaderPosition,dictionaryWord,lookupDefinition:dictionaryLookup,
     putSnapshot:async(id,value)=>snapshots.set(id,value),getSnapshot:async id=>snapshotLookup(id,snapshots),
     putAsset:async(key,blob)=>assets.set(key,blob),getAsset:async key=>assetLookup(key,assets),putBook:async(key,blob)=>books.set(key,blob),getBook:async key=>books.get(key),
     stageRestoreFiles:async(entries,prefix)=>{await stageRestoreHook();for(const entry of entries){if(entry.snapshot)snapshots.set(prefix+'snapshot:'+entry.item.id,entry.snapshot);for(const asset of entry.assets)assets.set(prefix+'asset:'+asset.key,asset.blob);if(entry.book)books.set(prefix+'book:'+entry.item.id,entry.book.blob);}},
@@ -164,11 +165,16 @@ test('narrow reader opens notes as a dismissible modal and returns focus to Note
   assert.equal(a.doc.activeElement.dataset.action,'toggle-marks');
 });
 
-test('theme changes in Settings preserve editor and Escape closes one interaction layer',async t=>{
+test('theme changes in the Aa menu preserve editor and Escape closes one interaction layer',async t=>{
   const a=await app(t);a.click('.context-note[data-edit-note="prior-note"]');a.type('Kept while changing appearance.');
-  a.click('[data-action="reader-settings"]');a.click('#appearance-dark');
+  a.doc.querySelector('.reader-type-menu').open=true;a.click('[data-appearance-choice="light"]');
   assert.equal(a.doc.documentElement.dataset.theme,'light');assert.equal(a.doc.querySelector('#passage-note-text').value,'Kept while changing appearance.');
-  a.doc.querySelector('#reader-settings').close();
+  assert.equal(a.doc.querySelector('[data-appearance-choice="light"]').getAttribute('aria-pressed'),'true');
+  assert.equal(a.doc.querySelector('.reader-type-menu').open,true);
+  a.click('[data-type-size="larger"]');
+  assert.equal(a.doc.querySelector('.product-reader').dataset.textSize,'larger');
+  assert.equal(a.doc.querySelector('[data-type-size="larger"]').getAttribute('aria-pressed'),'true');
+  a.doc.querySelector('.reader-type-menu').open=false;
   a.doc.querySelector('#passage-note-text').dispatchEvent(new a.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   assert.equal(a.doc.querySelector('#passage-note-text'),null);
   assert.equal(a.doc.querySelector('.reader-aside').classList.contains('reader-aside-hidden'),false);

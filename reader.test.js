@@ -165,11 +165,16 @@ test('narrow reader opens notes as a dismissible modal and returns focus to Note
   assert.equal(a.doc.activeElement.dataset.action,'toggle-marks');
 });
 
-test('theme changes in Settings preserve editor and Escape closes one interaction layer',async t=>{
+test('theme changes in the Aa menu preserve editor and Escape closes one interaction layer',async t=>{
   const a=await app(t);a.click('.context-note[data-edit-note="prior-note"]');a.type('Kept while changing appearance.');
-  a.click('[data-action="reader-settings"]');a.click('#appearance-dark');
+  a.doc.querySelector('.reader-type-menu').open=true;a.click('[data-appearance-choice="light"]');
   assert.equal(a.doc.documentElement.dataset.theme,'light');assert.equal(a.doc.querySelector('#passage-note-text').value,'Kept while changing appearance.');
-  a.doc.querySelector('#reader-settings').close();
+  assert.equal(a.doc.querySelector('[data-appearance-choice="light"]').getAttribute('aria-pressed'),'true');
+  assert.equal(a.doc.querySelector('.reader-type-menu').open,true);
+  a.click('[data-type-size="larger"]');
+  assert.equal(a.doc.querySelector('.product-reader').dataset.textSize,'larger');
+  assert.equal(a.doc.querySelector('[data-type-size="larger"]').getAttribute('aria-pressed'),'true');
+  a.doc.querySelector('.reader-type-menu').open=false;
   a.doc.querySelector('#passage-note-text').dispatchEvent(new a.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
   assert.equal(a.doc.querySelector('#passage-note-text'),null);
   assert.equal(a.doc.querySelector('.reader-aside').classList.contains('reader-aside-hidden'),false);

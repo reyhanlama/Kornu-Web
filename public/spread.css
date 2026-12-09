@@ -182,11 +182,19 @@ html[data-theme] .product-reader .sheet::before { content:"";position:sticky;top
   html[data-theme] .product-reader:not(.is-focus-reading) .sheet::before { grid-column:1;grid-row:1; }
   html[data-theme] .product-reader:not(.is-focus-reading) .sheet > :is(.article-head,.article-body,.article-end,.capture-notice) { grid-column:1;padding-inline:clamp(40px,5.5vw,92px) clamp(36px,4.5vw,72px); }
   html[data-theme] .product-reader:not(.is-focus-reading) .sheet > .margin-rail { display:block;grid-column:2;grid-row:1 / span 7;align-self:stretch;position:relative;padding:72px clamp(28px,3vw,52px) 120px;
-    background:repeating-linear-gradient(to bottom,transparent 0 31px,var(--rule) 31px 32px);background-position:0 8px; }
+    background:repeating-linear-gradient(to bottom,transparent 0 31px,var(--rule) 31px 32px);background-position:0 27px; /* rules sit ~4px under each 32px line's baseline, so notes write on the lines */ }
   html[data-theme] .product-reader:not(.is-focus-reading) .reader-aside { display:none!important; }
   html[data-theme] .product-reader:not(.is-focus-reading) [data-action=toggle-marks] { display:none; }
 }
 html[data-theme] .product-reader .reader-backdrop[hidden] { display:none; }
+/* The fold between the article and the notebook: a wide, invisible grip with a thin line that shows on hover */
+.spread-resizer { position:fixed;z-index:6;width:14px;margin-left:-7px;cursor:col-resize;touch-action:none;outline:0; }
+.spread-resizer[hidden] { display:none; }
+.spread-resizer::after { content:"";position:absolute;top:18px;bottom:18px;left:6px;width:2px;border-radius:2px;background:var(--ink);opacity:0;transition:opacity var(--t-fade,.2s) var(--ease); }
+.spread-resizer:hover::after,.is-resizing-spread .spread-resizer::after { opacity:.18; }
+.spread-resizer:focus-visible::after { opacity:.55;background:var(--pen); }
+.is-resizing-spread,.is-resizing-spread * { cursor:col-resize!important;user-select:none!important; }
+.is-resizing-spread .notebook-entries > * { transition:none!important; }
 @media (min-width:821px) and (max-width:1179px) {
   html[data-theme] .product-reader[data-notes-open=true]:not(.is-focus-reading) .sheet { left:24px;width:calc(100% - var(--desk-pane) - 62px); }
 }
@@ -307,7 +315,29 @@ html[data-theme] .product-reader .passage-note blockquote,html[data-theme] .prod
 }
 
 /* ---------- Inbox and Notebook ---------- */
-html[data-theme] .workspace-design .desk-inbox .desk-section > h2 + .desk-empty { padding-top:0; }
+/* Inbox: the Notebook's column, with quiet section labels and the day each reading arrived */
+.desk-inbox .nb-tools { margin-bottom:8px; }
+.desk-inbox .inbox-section + .inbox-section { margin-top:48px; }
+.desk-inbox .inbox-section > h2 { display:flex;align-items:center;gap:8px;margin-bottom:6px;padding-bottom:12px;border-bottom:1px solid var(--hair); }
+.inbox-count { display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:var(--hair);color:var(--ink);font:600 11px var(--sans);font-variant-numeric:tabular-nums; }
+.inbox-quiet { margin:0;padding:16px 0;color:var(--faint);font:14px/1.5 var(--sans); }
+html[data-theme] .workspace-design .desk-inbox .reading-list.lines { max-width:none; }
+.desk-inbox .line-meta { display:flex;align-items:baseline;gap:14px; }
+.desk-inbox .line-meta time { min-width:74px;text-align:right;color:var(--quiet);font-variant-numeric:tabular-nums; }
+@media (max-width:760px) {
+  html[data-theme] .app-shell.workspace-design .desk-inbox .reading-row.line { flex-direction:column;align-items:flex-start;gap:4px; }
+  .desk-inbox .line-meta { flex-wrap:wrap;gap:0 10px; }
+  .desk-inbox .line-meta time { min-width:0;text-align:left; }
+}
+.inbox-state { display:inline-flex;align-items:center;gap:6px;font:500 12px var(--sans); }
+.inbox-state::before { content:"";width:6px;height:6px;border-radius:50%;background:currentColor; }
+.inbox-state.is-review { color:var(--bookmark); }
+.inbox-state.is-preparing { color:var(--quiet); }
+.inbox-state.is-preparing::before { animation:inbox-pulse 1.4s ease-in-out infinite; }
+@keyframes inbox-pulse { 50% { opacity:.25;transform:scale(.7); } }
+html[data-theme] .workspace-design .inbox-retry { flex:none;margin-left:16px;padding:5px 12px;border:1px solid var(--hair);border-radius:999px;background:none;color:var(--ink);font:500 12px var(--sans);cursor:pointer;transition:border-color .2s; }
+html[data-theme] .workspace-design .inbox-retry:is(:hover,:focus-visible) { border-color:currentColor;outline:0; }
+@media (prefers-reduced-motion:reduce) { .inbox-state.is-preparing::before { animation:none; } }
 html[data-theme] .workspace-design .desk-empty strong { font-size:24px; }
 .desk-notebook { max-width:880px!important; }
 html[data-theme] .workspace-design .notebook-back { display:inline-flex;align-items:center;gap:6px;padding:0;margin:0 0 22px;border:0;background:none;color:var(--faint);font:500 13px var(--sans);cursor:pointer; }
@@ -487,3 +517,48 @@ html[data-theme] .workspace-design .pending-lines span:nth-child(2n) { animation
   ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*) { animation:none!important; }
   html[data-theme] :is(.reader-loading,.pending-lines span) { animation:none!important; }
 }
+
+/* The "more" dots sat at the top of their 32px box; centre them on the same line as the other actions */
+html[data-theme] .product-reader .reader-more summary { display:flex;align-items:center;justify-content:center;height:32px; }
+
+/* ---------- Reader header: one Aa menu for size and appearance, a labelled way back ---------- */
+html[data-theme] .product-reader .reader-type-menu { position:relative; }
+html[data-theme] .product-reader .reader-type-menu summary { list-style:none;display:flex;align-items:center;cursor:pointer;font:400 17px/1 var(--serif)!important;letter-spacing:.01em; }
+html[data-theme] .product-reader .reader-type-menu summary::-webkit-details-marker { display:none; }
+html[data-theme] .product-reader .reader-type-menu[open] summary { color:var(--ink); }
+.reader-type-menu .type-panel { position:absolute;right:0;top:40px;z-index:30;width:232px;padding:14px;border:1px solid var(--hair);border-radius:12px;background:var(--page);box-shadow:var(--lift-up);
+  transform-origin:top right;animation:type-panel-in var(--t-fade) var(--ease) both; }
+@keyframes type-panel-in { from { opacity:0;transform:translateY(-4px) scale(.98); } }
+.reader-type-menu .type-panel-label { margin:0 0 8px;font:500 12px var(--sans);color:var(--faint); }
+.reader-type-menu .type-panel-label:not(:first-child) { margin-top:14px; }
+.reader-type-menu .type-segmented { display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:2px;border-radius:9px;background:var(--reader-field); }
+html[data-theme] .reader-type-menu .type-segmented button { display:flex;align-items:center;justify-content:center;min-height:34px;padding:0 8px;border:0;border-radius:7px;background:none;box-shadow:none;color:var(--quiet);font:500 13px var(--sans);cursor:pointer;
+  transition:background-color var(--t-fade),color var(--t-fade); }
+html[data-theme] .reader-type-menu .type-segmented button:is(:hover,:focus-visible) { color:var(--ink); }
+html[data-theme] .reader-type-menu .type-segmented button[aria-pressed=true] { background:var(--page);color:var(--ink);box-shadow:0 1px 2px #0000001f; }
+.reader-type-menu [data-type-size] span { font-family:var(--serif);line-height:1; }
+.reader-type-menu [data-type-size=standard] span { font-size:14px; }
+.reader-type-menu [data-type-size=large] span { font-size:18px; }
+.reader-type-menu [data-type-size=larger] span { font-size:22px; }
+/* The wordmark was the only way home; say it. */
+html[data-theme] .product-reader .desk-document-title > .reader-library-link { display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--faint);font:500 13px var(--sans);cursor:pointer; }
+html[data-theme] .product-reader .desk-document-title > .reader-library-link:is(:hover,:focus-visible) { color:var(--ink); }
+html[data-theme] .product-reader .desk-document-title > .reader-library-link svg { display:block;width:14px;height:14px; }
+/* Focus is for reading: no detour to the Notebook page from here. */
+html[data-theme] .product-reader.is-focus-reading .workspace-top-actions .desk-notebook-link { display:none!important; }
+@media (max-width:760px) { html[data-theme] .product-reader .desk-document-title > .reader-library-link span { display:none; } }
+@media (prefers-reduced-motion:reduce) { .reader-type-menu .type-panel { animation:none; } }
+/* End of a reading: one rule, not two, and somewhere to go next. */
+html[data-theme] .product-reader .article-end::before { display:none; }
+html[data-theme] .product-reader .article-end-actions { display:flex;justify-content:center;gap:22px;flex-wrap:wrap; }
+/* Marks: highlighter fills, underline is a pen rule, a note is a dotted rule that says "there is more here". */
+html[data-theme] .product-reader .text-segment.mark-note { background:none;border-bottom:1.5px dotted color-mix(in srgb,var(--note-line) 75%,transparent);padding:0 1px 1px; }
+html[data-theme] .product-reader .text-segment.mark-note:is(.is-mark-linked,[aria-expanded=true]) { background:color-mix(in srgb,var(--note-line) 14%,transparent); }
+/* In dark mode the selection pill stays dark: a raised surface, not a white flare over the page. */
+html[data-theme=dark] #selection-menu { background:#2b2924;box-shadow:0 0 0 1px #ffffff14,0 14px 34px -12px #000; }
+html[data-theme=dark] #selection-menu button { color:var(--ink); }
+html[data-theme=dark] #selection-menu button:is(:hover,:focus-visible) { background:#ffffff12; }
+/* The ⋯ menu: four reading actions, all the same weight, readable ink rather than toolbar grey. */
+html[data-theme] .product-reader .reader-more .more-panel { min-width:220px;padding:6px; }
+html[data-theme] .product-reader .workspace-top-actions .reader-more .more-panel :is(button,a) { display:flex;align-items:center;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--text);font:500 13px var(--sans);text-align:left;text-decoration:none; }
+html[data-theme] .product-reader .workspace-top-actions .reader-more .more-panel :is(button,a):is(:hover,:focus-visible) { background:var(--reader-hover);color:var(--ink); }

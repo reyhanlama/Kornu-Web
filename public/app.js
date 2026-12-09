@@ -500,9 +500,19 @@ function coverItem(item) {
   return `<div class="reading-row-wrap cover-wrap ${item.id===returningID?'is-returning':''}"><button class="reading-row cover ${item.id===readerID?'selected':''}" data-tint="${coverTint(item)}" data-open="${esc(item.id)}" aria-label="${esc(item.title)}, ${esc(item.source)}${progress?`, ${progress}% read`:''}${count?`, ${count} mark${count===1?'':'s'}`:''}">${progress>0?'<i class="cover-bookmark" aria-hidden="true"></i>':''}<strong class="cover-title">${esc(item.title)}</strong><span class="cover-meta"><span>${esc(item.source)}</span><span>${minutes(item)} min${count?` · ${count} mark${count===1?'':'s'}`:''}</span></span><span class="cover-edge" aria-hidden="true"><i style="width:${progress}%"></i></span></button>${rowOptions(item)}</div>`;
 }
 // A reading as one line of type: title, then where it came from. Search hits show the matching words.
-function readingRow(item) {
+function readingRow(item) { return readingLine(item); }
+// When a reading arrived, for the Inbox: today and yesterday in words, older saves as a date.
+function savedWhen(item) {
+  if (!item.savedAt) return '';
+  const days = Math.round((new Date().setHours(0,0,0,0) - new Date(item.savedAt).setHours(0,0,0,0)) / 86400000);
+  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : day(item.savedAt);
+}
+function readingLine(item, when = '') {
   const hit=search.trim() && libraryHits.get(item.id),status=readingStatus(item);
-  return `<div class="reading-row-wrap line-wrap ${item.id===returningID?'is-returning':''}"><button class="reading-row line ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="line-main"><strong>${esc(item.title)}</strong>${hit?.text?`<span class="line-snippet">${esc(hit.text)}</span>`:''}${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="line-meta">${esc(item.source)}${status?` · ${esc(status)}`:''}</span></button>${rowOptions(item)}</div>`;
+  // In the Inbox, a save that is still arriving shows its state as a dot, why it stopped, and a way to try again.
+  const waiting=when && item.status!=='ready',preparing=item.status==='preparing';
+  if(waiting) return `<div class="reading-row-wrap line-wrap inbox-waiting-row ${item.id===returningID?'is-returning':''}"><button class="reading-row line" data-open="${esc(item.id)}"><span class="line-main"><strong>${esc(item.title)}</strong>${!preparing && item.issue?`<span class="line-snippet">${esc(item.issue)}</span>`:''}</span><span class="line-meta"><span class="inbox-state ${preparing?'is-preparing':'is-review'}">${preparing?'Preparing':'Needs review'}</span><span>${esc(item.source)}</span><time datetime="${esc(item.savedAt)}">${esc(when)}</time></span></button>${preparing?'':`<button class="inbox-retry" data-retry="${esc(item.id)}">Try again</button>`}${rowOptions(item)}</div>`;
+  return `<div class="reading-row-wrap line-wrap ${item.id===returningID?'is-returning':''}"><button class="reading-row line ${item.id===readerID?'selected':''}" ${hit?'data-search-open':'data-open'}="${esc(item.id)}"><span class="line-main"><strong>${esc(item.title)}</strong>${hit?.text?`<span class="line-snippet">${esc(hit.text)}</span>`:''}${item.recoveredFrom?'<span class="reading-provenance">Recovered version · your edits were preserved</span>':item.restoredFrom?'<span class="reading-provenance">Restored from backup</span>':''}</span><span class="line-meta">${esc(item.source)}${status?` · ${esc(status)}`:''}${when?`<time datetime="${esc(item.savedAt)}">${esc(when)}</time>`:''}</span></button>${rowOptions(item)}</div>`;
 }
 
 function libraryPanel() {
@@ -589,19 +599,28 @@ function libraryView() {
   return shell(libraryPanel(), 'Library');
 }
 
-function deskSearch(placeholder) {
-  return `<label class="desk-search">${icon('search',16)}<input id="library-search" type="search" placeholder="${esc(placeholder)}" value="${esc(search)}" autocomplete="off"></label>`;
-}
-
-// Inbox: what is still arriving, then what arrived last. Same desk, same lines as the library.
+// Inbox: what is still arriving, then what arrived last. Laid out like the Notebook: one centred column,
+// a real title and search field, newest first, with the day each reading arrived.
 function inboxView() {
-  const matches = item => `${item.title} ${item.source}`.toLowerCase().includes(search.trim().toLowerCase());
-  const pending = activeReadings().filter(item => item.status !== 'ready' && matches(item));
-  const recent = activeReadings().filter(item => item.status === 'ready' && matches(item)).slice(0, 8);
-  const empty = (title, body) => `<div class="desk-empty"><strong>${title}</strong><p>${body}</p></div>`;
-  return shell(`<div class="content-wrap desk-library desk-inbox"><header class="desk-head"><h1 class="visually-hidden">Inbox</h1>${deskSearch('Search what you saved')}</header>
-    <section class="desk-section"><h2>Waiting</h2>${pending.length ? `<div class="reading-list lines">${pending.map(readingRow).join('')}</div>` : empty(search.trim() ? 'Nothing waiting matches.' : 'Nothing waiting.', 'New saves are prepared here, then move to your desk.')}</section>
-    <section class="desk-section"><h2>Recently saved</h2>${recent.length ? `<div class="reading-list lines">${recent.map(readingRow).join('')}</div>` : empty('No matches.', 'Try other words.')}</section></div>`, 'Inbox');
+  const query = search.trim().toLowerCase();
+  const matches = item => `${item.title} ${item.source}`.toLowerCase().includes(query);
+  const newest = (a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0);
+  const all = activeReadings().filter(item => item.kind !== 'book');
+  const pending = all.filter(item => item.status !== 'ready' && matches(item)).sort(newest);
+  const recent = all.filter(item => item.status === 'ready' && matches(item)).sort(newest).slice(0, 12);
+  const preparing = all.filter(item => item.status === 'preparing').length;
+  const review = all.filter(item => item.status !== 'ready' && item.status !== 'preparing').length;
+  const summary = [preparing && `${preparing} being prepared`, review && `${review} ${review === 1 ? 'needs' : 'need'} review`].filter(Boolean).join(' · ') || 'Everything you saved is ready to read';
+  const quiet = text => `<p class="inbox-quiet">${text}</p>`;
+  const list = items => `<div class="reading-list lines">${items.map(item => readingLine(item, savedWhen(item))).join('')}</div>`;
+  const body = !all.length
+    ? `<div class="nb-empty"><strong>Nothing saved yet.</strong><p>Paste a link with ⌘K, or save one from the Kornu clipper. New saves arrive here first.</p></div>`
+    : `<section class="desk-section inbox-section"><h2>Waiting${pending.length ? `<span class="inbox-count">${pending.length}</span>` : ''}</h2>${pending.length ? list(pending) : quiet(query ? 'Nothing waiting matches.' : 'Nothing waiting. New saves are prepared here, then move to your desk.')}</section>
+    <section class="desk-section inbox-section"><h2>Recently saved</h2>${recent.length ? list(recent) : quiet(query ? 'No matches. Try other words.' : 'Nothing saved recently.')}</section>`;
+  return shell(`<div class="content-wrap desk-library desk-notebook desk-inbox">
+    <header class="nb-head"><div><h1>Inbox</h1><p>${summary}</p></div></header>
+    <div class="nb-tools"><label class="nb-search">${icon('search',16)}<input id="library-search" type="search" placeholder="Search what you saved" value="${esc(search)}" autocomplete="off"></label></div>
+    ${body}</div>`, 'Inbox');
 }
 
 // Notebook: the place to find a passage again. A clear title, a real search field, filters with counts,
@@ -864,18 +883,44 @@ function outlineButtons(item) {
   return readingOutline(item).map((section,index) => `<button data-reader-section="${section.index}" style="--section-depth:${Math.min(2,Math.max(0,section.level - 2))}"><span class="desk-section-number">${String(index + 1).padStart(2,'0')}</span><span>${esc(section.label)}</span></button>`).join('');
 }
 
+// One place for how the page looks: text size and light or dark. Replaces the gear dialog and the size select.
+const readerSizes = [['standard','Standard'],['large','Large'],['larger','Larger']];
+function readerTypeMenu() {
+  return `<details class="reader-type-menu"><summary aria-label="Text size and appearance" title="Text size and appearance"><span aria-hidden="true">Aa</span></summary><div class="type-panel" role="group" aria-label="Text size and appearance">
+    <p class="type-panel-label" id="type-size-label">Text size</p><div class="type-segmented" role="group" aria-labelledby="type-size-label">${readerSizes.map(([value,label]) => `<button type="button" data-type-size="${value}" aria-label="${label}" aria-pressed="${readerTextSize === value}"><span aria-hidden="true">A</span></button>`).join('')}</div>
+    <p class="type-panel-label" id="type-theme-label">Appearance</p><div class="type-segmented" role="group" aria-labelledby="type-theme-label">${['light','dark'].map(value => `<button type="button" data-appearance-choice="${value}" aria-pressed="${appearance === value}">${value === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div>
+  </div></details>`;
+}
+document.addEventListener('click', event => {
+  const size = event.target.closest?.('[data-type-size]'), theme = event.target.closest?.('[data-appearance-choice]');
+  if (size && size.dataset.typeSize !== readerTextSize) {
+    const position = captureReaderPosition(readerScroller());readerTextSize = size.dataset.typeSize;
+    const shell = $('.product-reader');if (shell) shell.dataset.textSize = readerTextSize;
+    restoreReaderPosition(readerScroller(), position);rememberPosition();
+  }
+  if (theme && theme.dataset.appearanceChoice !== appearance) $('#appearance-dark').click();
+  if (size || theme) {
+    document.querySelectorAll('[data-type-size]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.typeSize === readerTextSize)));
+    document.querySelectorAll('[data-appearance-choice]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.appearanceChoice === appearance)));
+    return;
+  }
+  // A click anywhere else puts the open reader menus away (not the scripted click that flips the theme).
+  if (!event.isTrusted) return;
+  for (const open of document.querySelectorAll('.product-reader :is(.reader-type-menu,.reader-more)[open]')) if (!open.contains(event.target)) open.open = false;
+});
+
 function integratedReader(item) {
   const sections = readingOutline(item);
   const count = marksFor(item.id).length;
   return `<div class="app-shell workspace-design product-reader journey-reader ${focusReading ? 'is-focus-reading' : ''}" data-has-outline="${Boolean(sections.length)}" data-notes-open="${showReaderMarks}" data-text-size="${readerTextSize}">
     ${workspaceSidebar(item,true)}
-    <header class="topbar workspace-topbar"><div class="breadcrumb desk-document-title"><button class="reader-brand" data-route="library" aria-label="Back to library"><img src="/wordmark.svg" alt="Kornu"></button><button class="reader-library-link" data-route="library">${icon("book",15)}<span>Library</span></button>${icon("chevron-right",14)}<span>${esc(item.title)}</span></div>
-      <nav class="workspace-top-actions" aria-label="Reading actions"><button data-action="reader-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog">${icon('settings',17)}</button><button data-route="marks" class="desk-notebook-link" aria-label="Notebook">${icon('notebook-pen',15)}<span>Notebook</span></button><button class="reader-focus" data-action="focus-reading" aria-pressed="${focusReading}">${icon('book',15)}<span>Focus</span></button><button data-action="toggle-marks" aria-label="Notes and marks" aria-expanded="${showReaderMarks}" aria-controls="reader-annotations">${icon('panel-right',16)}<span class="reader-notes-label">Notes</span><span class="desk-total">${count}</span></button><details class="reader-more"><summary aria-label="More reading actions">${icon('dots',18)}</summary><div class="more-panel"><button data-route="library">Library</button><button data-route="inbox">Inbox</button><button data-action="add">Add a link</button><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original</a><button data-retry="${esc(item.id)}">Recapture article</button><button data-action="account">Profile and sync</button><button data-reading-options="${esc(item.id)}">Reading options</button><button data-export-reading="${esc(item.id)}">Export this reading’s notes</button><button data-action="retry-sync">Retry sync</button><button data-action="backup">Export backup</button></div></details></nav>
+    <header class="topbar workspace-topbar"><div class="breadcrumb desk-document-title"><button class="reader-brand" data-route="library" aria-label="Back to library"><img src="/wordmark.svg" alt="Kornu"></button><button class="reader-library-link" data-route="library">${icon('back',14)}<span>Library</span></button>${icon("chevron-right",14)}<span>${esc(item.title)}</span></div>
+      <nav class="workspace-top-actions" aria-label="Reading actions">${readerTypeMenu()}<button data-route="marks" class="desk-notebook-link" aria-label="Notebook">${icon('notebook-pen',15)}<span>Notebook</span></button><button class="reader-focus" data-action="focus-reading" aria-pressed="${focusReading}">${icon('book',15)}<span>Focus</span></button><button data-action="toggle-marks" aria-label="Notes and marks" aria-expanded="${showReaderMarks}" aria-controls="reader-annotations">${icon('panel-right',16)}<span class="reader-notes-label">Notes</span><span class="desk-total">${count}</span></button><details class="reader-more"><summary aria-label="More reading actions">${icon('dots',18)}</summary><div class="more-panel"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original</a><button data-export-reading="${esc(item.id)}">Export this reading’s notes</button><button data-retry="${esc(item.id)}">Recapture article</button><button data-reading-options="${esc(item.id)}">Reading options</button></div></details></nav>
     </header>
-    <div class="desk-reading-toolbar"><div class="desk-toolbar-nav">${sections.length ? `<button data-action="reader-contents" aria-label="In this reading" aria-haspopup="dialog" class="reader-contents-button">${icon('book',15)}<span>In this reading</span></button>` : ''}<button data-action="resume-reading" ${returnToReading?.readingID === item.id ? '' : 'hidden'}>${icon('back',14)}<span>Previous position</span></button></div><label for="reader-type-size"><span>Text size</span><select id="reader-type-size" aria-label="Text size"><option value="standard" ${readerTextSize === 'standard' ? 'selected' : ''}>Standard</option><option value="large" ${readerTextSize === 'large' ? 'selected' : ''}>Large</option><option value="larger" ${readerTextSize === 'larger' ? 'selected' : ''}>Larger</option></select></label></div>
+    <div class="desk-reading-toolbar"><div class="desk-toolbar-nav">${sections.length ? `<button data-action="reader-contents" aria-label="In this reading" aria-haspopup="dialog" class="reader-contents-button">${icon('book',15)}<span>In this reading</span></button>` : ''}<button data-action="resume-reading" ${returnToReading?.readingID === item.id ? '' : 'hidden'}>${icon('back',14)}<span>Previous position</span></button></div></div>
     <main class="sheet" id="reading-paper" tabindex="0" aria-label="Article reading area"><header class="article-head"><div class="desk-publication"><span>${esc(item.source)}</span><span>${minutes(item)} min read</span></div><h1>${esc(item.title)}</h1>${item.byline ? `<p class="article-byline">By ${esc(item.byline)}</p>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}<p class="reader-tip">Select words to highlight or add a note.</p></header>
     ${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><button data-retry="${esc(item.id)}">Retry capture</button></div>` : ''}
-    <article class="article-body" ${!item.paragraphs ? 'aria-busy="true"' : ''}>${!item.paragraphs ? '<p class="reader-loading" role="status">Opening saved text…</p>' : item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : (item.paragraphs || []).map((text,index) => articleParagraph(item,text,index)).join('')}</article><div class="article-end" ${!item.paragraphs ? 'hidden' : ''}><p>You reached the end of this reading.</p><button data-action="finish">${store.progress[item.id] === 100 ? 'Finished' : 'Mark as finished'} ${icon('check',15)}</button></div></main>
+    <article class="article-body" ${!item.paragraphs ? 'aria-busy="true"' : ''}>${!item.paragraphs ? '<p class="reader-loading" role="status">Opening saved text…</p>' : item.blocks ? item.blocks.map(block => articleBlock(item,block)).join('') : (item.paragraphs || []).map((text,index) => articleParagraph(item,text,index)).join('')}</article><div class="article-end" ${!item.paragraphs ? 'hidden' : ''}><p>You reached the end of this reading.</p><div class="article-end-actions"><button data-action="finish">${store.progress[item.id] === 100 ? 'Finished' : 'Mark as finished'} ${icon('check',15)}</button>${count ? `<button data-route="marks">Review your ${count} ${count === 1 ? 'mark' : 'marks'}</button>` : ''}</div></div></main>
     ${readerNotes(item)}<div class="reader-backdrop" data-action="dismiss-reader-pane" hidden></div></div>`;
 }
 
@@ -1080,6 +1125,7 @@ function render() {
     });
   }
   if (view === 'reader') { layoutMargin();scheduleMargin();document.fonts?.ready.then(scheduleMargin); }
+  else $('#spread-resizer')?.setAttribute('hidden', '');
   lastRenderedView=view;
   lastRenderedReader = view === 'reader' ? readerID : null;
 }
@@ -1685,7 +1731,6 @@ document.addEventListener('input', (event) => {
   }
 });
 document.addEventListener('change', (event) => {
-  if (event.target.id === 'reader-type-size') { const position=captureReaderPosition(readerScroller());readerTextSize=event.target.value;$('.product-reader').dataset.textSize=readerTextSize;restoreReaderPosition(readerScroller(),position);rememberPosition(); }
   if(event.target.id==='library-collection'){collection=event.target.value;filter='all';search='';render();$('#library-collection')?.focus({preventScroll:true});}
   if (event.target.id === 'status-filter') { filter = event.target.value; render(); }
   if(event.target.id==='backup-file')prepareRestore(event.target.files?.[0]);
@@ -1729,7 +1774,7 @@ document.addEventListener('keydown', (event) => {
     if (!$('#selection-menu').hidden) { const origin=selectionOrigin;hideSelection();origin?.focus({preventScroll:true});return; }
     if (openNoteID) { closePassageNote();return; }
     if (showReaderMarks) { showReaderMarks=false;refreshReaderNotes();$('[data-action=toggle-marks]')?.focus({preventScroll:true});return; }
-    const details=$('.reader-more[open]');if(details) { details.open=false;details.querySelector('summary').focus(); }return;
+    const details=$('.product-reader :is(.reader-more,.reader-type-menu)[open]');if(details) { details.open=false;details.querySelector('summary').focus(); }return;
   }
   if($('.modal')) {
     if(event.key==='Tab'){const modal=$('.modal'),controls=[...modal.querySelectorAll('button,input,textarea,select,a[href]')].filter(control=>!control.disabled && !control.hidden),first=controls[0],last=controls.at(-1);if(!modal.contains(document.activeElement) || (event.shiftKey && document.activeElement===first) || (!event.shiftKey && document.activeElement===last)){event.preventDefault();(event.shiftKey?last:first)?.focus();}}
@@ -2137,6 +2182,71 @@ document.addEventListener('click', event => {
 }, true);
 document.addEventListener('scroll', event => { if (event.target === readerScroller()) updateSpine(); }, {passive:true, capture:true});
 window.addEventListener('resize', scheduleMargin);
+
+// The fold between the article and the notebook can be dragged, nudged with the arrow keys,
+// or double-clicked back to the default. The chosen width is remembered on this device.
+const SPLIT_DEFAULT = 58, SPLIT_MIN = 45, SPLIT_MAX = 75;
+let readerSplit = SPLIT_DEFAULT;
+try { const kept = Number(localStorage.getItem('kornu.reader-split.v1')); if (kept >= SPLIT_MIN && kept <= SPLIT_MAX) readerSplit = kept; } catch {}
+function splitHandle() {
+  let handle = $('#spread-resizer');
+  if (!handle) {
+    handle = document.createElement('div');handle.id = 'spread-resizer';handle.className = 'spread-resizer';handle.hidden = true;
+    handle.setAttribute('role', 'separator');handle.setAttribute('aria-orientation', 'vertical');handle.setAttribute('aria-label', 'Resize the article and notebook');
+    handle.setAttribute('aria-valuemin', SPLIT_MIN);handle.setAttribute('aria-valuemax', SPLIT_MAX);handle.tabIndex = 0;
+    handle.title = 'Drag to resize · double-click to reset';
+    document.body.append(handle);
+  }
+  return handle;
+}
+function placeSplitHandle() {
+  const handle = splitHandle(), paper = $('#reading-paper');
+  const show = view === 'reader' && paper && spreadMode() && paper.querySelector(':scope > .margin-rail')?.getClientRects().length;
+  if (!show) { handle.hidden = true;return; }
+  paper.style.setProperty('--split', `${readerSplit}%`);
+  const box = paper.getBoundingClientRect();
+  handle.hidden = false;
+  handle.style.left = `${box.left + box.width * readerSplit / 100}px`;handle.style.top = `${box.top}px`;handle.style.height = `${box.height}px`;
+  handle.setAttribute('aria-valuenow', Math.round(readerSplit));handle.setAttribute('aria-valuetext', `Article ${Math.round(readerSplit)}% of the spread`);
+}
+function setReaderSplit(value, keep = true) {
+  readerSplit = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(value * 10) / 10));
+  placeSplitHandle();scheduleMargin();
+  if (keep) try { localStorage.setItem('kornu.reader-split.v1', String(readerSplit)); } catch {}
+}
+const layoutMarginBase = layoutMargin;
+// The text size control sits just left of the reading actions. Those actions change width (Focus adds
+// "Notes", the label becomes "Exit focus"), so measure them instead of trusting a fixed offset.
+let toolbarObserver = null;
+function fitReaderToolbar() {
+  const nav = $('.product-reader .workspace-top-actions'), bar = $('.product-reader .desk-reading-toolbar');
+  if (!nav || !bar || typeof ResizeObserver !== 'function') return;
+  if (toolbarObserver?.nav !== nav) { toolbarObserver?.disconnect();toolbarObserver = new ResizeObserver(fitReaderToolbar);toolbarObserver.nav = nav;toolbarObserver.observe(nav); }
+  bar.style.right = `${Math.max(0, document.documentElement.clientWidth - nav.getBoundingClientRect().left + 20)}px`;
+}
+layoutMargin = function () { layoutMarginBase();placeSplitHandle();fitReaderToolbar(); };
+document.addEventListener('pointerdown', event => {
+  const handle = event.target.closest?.('#spread-resizer');if (!handle || event.button !== 0) return;
+  event.preventDefault();handle.setPointerCapture(event.pointerId);document.body.classList.add('is-resizing-spread');
+  const paper = $('#reading-paper'), box = paper.getBoundingClientRect();
+  const anchor = $('#reading-paper .article-body [data-paragraph]'), before = anchor?.getBoundingClientRect().top;
+  const move = moveEvent => {
+    setReaderSplit((moveEvent.clientX - box.left) / box.width * 100, false);
+    // Keep the passage you were reading in place while the column reflows.
+    if (anchor) { const shift = anchor.getBoundingClientRect().top - before;if (Math.abs(shift) > 1) paper.scrollTop += shift; }
+  };
+  const end = () => { handle.removeEventListener('pointermove', move);document.body.classList.remove('is-resizing-spread');setReaderSplit(readerSplit); };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('lostpointercapture', end, {once:true});
+});
+document.addEventListener('dblclick', event => { if (event.target.closest?.('#spread-resizer')) setReaderSplit(SPLIT_DEFAULT); });
+document.addEventListener('keydown', event => {
+  if (event.target.id !== 'spread-resizer') return;
+  const step = event.shiftKey ? 5 : 2, next = {ArrowLeft:readerSplit - step, ArrowRight:readerSplit + step, Home:SPLIT_MIN, End:SPLIT_MAX, Enter:SPLIT_DEFAULT}[event.key];
+  if (next === undefined) return;
+  event.preventDefault();event.stopPropagation();setReaderSplit(next);
+}, true);
+document.addEventListener('scroll', () => { if (!$('#spread-resizer')?.hidden) placeSplitHandle(); }, {passive:true, capture:true});
 
 render();
 preloadCovers();

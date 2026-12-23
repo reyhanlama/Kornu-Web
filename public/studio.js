@@ -39,11 +39,12 @@ const SHELL = `<div id="world">
     <div id="nav"></div>
     <button class="nav" id="acct" type="button" aria-expanded="false" aria-haspopup="true"></button>
   </nav>
+  <div id="card"></div>
   <section id="mid" aria-label="Readings"><div class="hd" id="midH"></div><div class="rows" id="rows" role="listbox" aria-label="Readings"></div></section>
   <main id="page" aria-label="Article">
     <div id="sc"><div id="hold"><div id="sheet"><div id="beam" aria-hidden="true">${'<i></i>'.repeat(24)}</div><svg id="under" width="1" height="1" aria-hidden="true"></svg><article id="art"></article><svg id="over" width="1" height="1" aria-hidden="true"></svg><div id="notes" aria-label="Your notes"></div></div></div></div>
     <div class="bar" id="barL"></div>
-    <div class="bar" id="barR"><button class="gb" id="back" type="button">${IC.back}<span id="backTo"></span></button><span id="crumb"></span><span class="sp"></span><span id="syncBad" data-cloud-status></span><span id="left"></span><button class="gb" id="aaB" type="button" aria-expanded="false" aria-label="Text size and theme"><span class="aa">Aa</span></button><button class="gb" data-a="more" type="button" aria-label="More for this reading" aria-expanded="false">${IC.dots}</button></div>
+    <div class="bar" id="barR"><button class="gb" id="back" type="button">${IC.back}<span id="backTo"></span></button><span id="crumb"></span><span class="sp"></span><span id="syncBad" data-cloud-status></span><span id="left"></span><button class="gb" id="shelfB" type="button" hidden></button><button class="gb" id="aaB" type="button" aria-expanded="false" aria-label="Text size and theme"><span class="aa">Aa</span></button><button class="gb" data-a="more" type="button" aria-label="More for this reading" aria-expanded="false">${IC.dots}</button></div>
     <div id="map" role="slider" tabindex="0" aria-label="Place in the article" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100"></div><div id="tip" aria-hidden="true"></div>
     <div id="meas" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Text width"></div>
     <div id="popHost"></div><div id="aaH"></div>
@@ -71,7 +72,7 @@ export function createStudio({win, host}) {
   let S = {section:'now', sel:{}, filter:'all', search:'', nbk:false};
   let places = {};                       // where you stopped in each reading, and when you last opened it, on this device
   let fs = clamp(Number(stored('kornu.text-size.v1', 20)) || 20, 16, 28), hlc = 'y', undoS = [], openId = null, linger = null;
-  let W = 1440, H = 900, LIB = 584, CW = 620, cwUser = Number(stored('kornu.text-width.v1', 0)) || 0, MX = 676, OX = 200, MW = 360, nar = false, one = false;
+  let W = 1440, H = 900, LIB = 584, CW = 620, cwUser = Number(stored('kornu.text-width.v1', 0)) || 0, MX = 676, OX = 200, MW = 360, nar = false, one = false, solo = false, edge = 0;
   let S0 = .7, SS = 1, t = 0, tGoal = 0, vel = 0, pv = 0, hot = null, fresh = null, cu = null, menu = null, ed = null;
   let artKey = '', P = [], textNodes = new Map(), geo = new Map(), aim = null, pinned = false, wheeled = false, touch = false;
 
@@ -166,7 +167,7 @@ export function createStudio({win, host}) {
   function rowH(it, selected, actions) {
     const s = shelf(it), from = it.recoveredFrom ? `${it.source}, recovered version` : it.source;
     const buttons = !actions || preparing(it) ? '' : s === 'trash' ? `<button type="button" data-q="restore">Restore</button>` :
-      `${s === 'inbox' && !waiting(it) ? `<button type="button" data-q="keep" aria-label="Keep" title="Keep  M">${IC.now}</button>` : ''}${s === 'archived' ? '' : `<button type="button" data-q="archive" aria-label="Archive" title="Archive  E">${IC.arch}</button>`}`;
+      `${solo && waiting(it) && s !== 'archived' ? '<button type="button" data-q="retry">Try again</button>' : ''}${s === 'inbox' && !waiting(it) ? `<button type="button" data-q="keep" aria-label="Keep" title="Keep  M">${IC.now}</button>` : ''}${s === 'archived' ? '' : `<button type="button" data-q="archive" aria-label="Archive" title="Archive  E">${IC.arch}</button>`}`;
     return `<div class="row ${selected ? 'on' : ''} ${preparing(it) ? 'load' : ''}" role="option" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" data-open="${esc(it.id)}"><span class="t">${esc(it.title)}</span><span class="s"><span>${esc(from)}</span><span>${state(it)}</span></span>${strip(it)}${buttons ? `<span class="qa">${buttons}</span>` : ''}</div>`;
   }
   const NONE = {inbox:'Nothing waiting. Paste a web address anywhere to save something.', now:'Nothing open. Keep a reading from your Inbox, or paste a web address to save one.', library:'Nothing saved yet. Paste a web address anywhere to save your first reading.', archive:'Readings you archive stay here, with your marks.', trash:'Readings you move to Trash stay here until you restore them.'};
@@ -293,6 +294,8 @@ export function createStudio({win, host}) {
   function bars() {
     const it = item(openId);if (!it) return;const s = shelf(it), read = readOf(it);
     const b = (a, l, k) => `<button type="button" class="gb" data-a="${a}">${l}${k ? ` <kbd>${k}</kbd>` : ''}</button>`, main = (a, l, k) => `<button type="button" class="kb" data-a="${a}">${l}${k ? ` <kbd>${k}</kbd>` : ''}</button>`;
+    /* without a preview, its Keep and Put back live in the reader */
+    const shelve = readable(it) && (s === 'inbox' ? ['keep', 'Keep'] : s === 'archived' ? ['unarchive', 'Put back'] : null);$('shelfB').hidden = !shelve;if (shelve) { $('shelfB').dataset.a = shelve[0];$('shelfB').textContent = shelve[1]; }
     const more = `<button type="button" class="gb" data-a="more" aria-label="More for this reading" aria-expanded="false">${IC.dots}</button>`;
     $('barL').innerHTML = '<span class="sp"></span>' + (preparing(it) ? '' : s === 'trash' ? main('restore', 'Restore') : more + (waiting(it) ? b('archive', IC.arch + 'Archive', 'E') : s === 'inbox' ? b('archive', 'Archive', 'E') + b('open', 'Read', '↵') + main('keep', 'Keep', 'M') : s === 'archived' ? b('unarchive', 'Put back') + main('open', 'Open', '↵') : b('archive', IC.arch + 'Archive', 'E') + main('open', read && read < 1 ? 'Continue' : read ? 'Read again' : 'Start', '↵')));
   }
@@ -512,17 +515,21 @@ export function createStudio({win, host}) {
 
   /* ---------- library and page: one surface, one spring ---------- */
   const rest = y => y < 300 ? 0 : y;   // never leave the title cut in half beside the list
-  function view() { const y = sc.scrollTop, u = clamp(t, 0, 1.02);SS = S0 + (1 - S0) * u;const Y = pv + (y - pv) * u, x0 = one ? OX : 36;sheet.style.transform = `translate3d(${x0 + (OX - x0) * u}px,${y - SS * Y}px,0) scale(${SS})`; }
+  function view() { const y = sc.scrollTop, u = clamp(t, 0, 1.02);SS = S0 + (1 - S0) * u;const Y = pv + (y - pv) * u, x0 = solo ? OX : 36, clear = edge && !solo ? Math.max(0, 90 - 104 * S0) * (1 - Math.min(u, 1)) : 0;   // keeps a small title below the buttons
+    sheet.style.transform = `translate3d(${x0 + (OX - x0) * u}px,${y - SS * Y + clear}px,0) scale(${SS})`; }
   let glideID = 0;
   function glide(y) {
     pinned = false;y = clamp(y, 0, Math.max(0, sc.scrollHeight - H));win.cancelAnimationFrame(glideID);if (reduce) { sc.scrollTop = y;return; }
     let last = 0;const f = now => { if (!on) return;const dt = last ? Math.min(100, now - last) : 1000 / 60;last = now;const d = y - sc.scrollTop, move = d * (1 - Math.pow(.8, dt / (1000 / 60)));if (Math.abs(d) < 1.5) { sc.scrollTop = y;return; }const s = sc.scrollTop;sc.scrollTop += Math.abs(move) < 1 ? Math.sign(d) : move;if (sc.scrollTop !== s) glideID = raf(f); };glideID = raf(f);
   }
   function applyT() {
-    $('world').style.transform = `translate3d(${-LIB * t}px,0,0)`;view();const c = clamp(t, 0, 1);$('page').style.setProperty('--t', c);
+    $('world').style.transform = `translate3d(${-LIB * (solo ? Math.min(t, 1) : t)}px,0,0)`;view();const c = clamp(t, 0, 1), e = edge * (1 - c), q = 22 * (1 - c);
+    /* the page grows out of the card; with no room for a preview it waits off screen */
+    $('page').style.visibility = solo && t <= 0 ? 'hidden' : '';$('page').style.clipPath = edge && !solo && c < 1 ? `inset(${e}px ${(LIB + edge) * (1 - c)}px ${e}px -1px round 0 ${q}px ${q}px 0)` : '';$('barL').style.top = e + 'px';
+    $('page').style.setProperty('--t', c);
     const vis = (e, o, p) => { e.style.opacity = o;e.style.visibility = o <= 0 ? 'hidden' : '';e.style.pointerEvents = p ? '' : 'none'; };
-    $('barL').style.width = W - LIB + 'px';vis($('barL'), clamp(1 - c * 2.5, 0, 1), !tGoal);vis($('barR'), clamp(c * 2.5 - 1.5, 0, 1), tGoal);vis($('map'), clamp(c * 2 - 1, 0, 1), tGoal);vis($('nb'), clamp(1 - c * 3, 0, 1), !tGoal);
-    $('meas').style.visibility = c < 1 || nar ? 'hidden' : '';$('side').style.visibility = $('mid').style.visibility = c > .995 ? 'hidden' : '';
+    $('barL').style.width = W - LIB - edge + 'px';vis($('barL'), clamp(1 - c * 2.5, 0, 1), !tGoal);vis($('barR'), clamp(c * 2.5 - 1.5, 0, 1), tGoal);vis($('map'), clamp(c * 2 - 1, 0, 1), tGoal);vis($('nb'), clamp(1 - c * 3, 0, 1), !tGoal);
+    $('meas').style.visibility = c < 1 || nar ? 'hidden' : '';$('side').style.visibility = $('card').style.visibility = $('mid').style.visibility = c > .995 ? 'hidden' : '';
   }
   let springing = false, tsteps = null;
   function goT(goal) { tGoal = goal;B.classList.toggle('reading', goal === 1);if (reduce) { t = goal;vel = 0;applyT();return; }if (!springing) { springing = true;tsteps = clock();raf(tstep); } }
@@ -782,7 +789,7 @@ export function createStudio({win, host}) {
     [['inbox', 'G I'], ['now', 'G R'], ['library', 'G L'], ['notebook', 'G N'], ['archive', ''], ['trash', '']].filter(x => q ? TITLES[x[0]].toLowerCase().includes(q) : x[1]).forEach(([s, h]) => o.push({g:'Go to', x:mk(TITLES[s]), h, run:() => { close();go(s); }}));
     [[isDark() ? 'Switch to light' : 'Switch to dark', '', () => host.setTheme(isDark() ? 'light' : 'dark')], ['Keyboard shortcuts', '?', () => host.shortcuts()]].filter(x => !q || x[0].toLowerCase().includes(q)).forEach(([x, h, run]) => o.push({g:'Kornu', x:mk(x), h, run}));
     cL = o;cI = clamp(cI, 0, Math.max(0, o.length - 1));let g = '';
-    $('cl').innerHTML = o.map((r, i) => (r.g !== g ? `<div class="ch" role="presentation">${g = r.g}</div>` : '') + `<button type="button" role="option" id="cr${i}" aria-selected="${i === cI}" tabindex="-1" class="cr ${i === cI ? 'on' : ''}" data-r="${i}"><span class="x ${r.p ? 'p' : ''}">${r.x}</span><span class="h">${esc(r.h)}</span></button>`).join('') || '<div class="none" style="padding:18px 16px">No match. Paste a web address to save something new.</div>';
+    $('cl').innerHTML = o.map((r, i) => (r.g !== g ? `<div class="ch" role="presentation">${g = r.g}</div>` : '') + `<button type="button" role="option" id="cr${i}" aria-selected="${i === cI}" tabindex="-1" class="cr ${i === cI ? 'on' : ''}" data-r="${i}"><span class="x ${r.p ? 'p' : ''}">${r.x}</span><span class="h${/^(G .|.)$/.test(r.h) ? ' key' : ''}">${esc(r.h)}</span></button>`).join('') || '<div class="none" style="padding:18px 16px">No match. Paste a web address to save something new.</div>';
     $('cq').setAttribute('aria-activedescendant', o.length ? `cr${cI}` : '');
     if (cI) $('cl').querySelector('.on')?.scrollIntoView({block:'nearest'});
   }
@@ -806,6 +813,7 @@ export function createStudio({win, host}) {
     if (mod && k === 'k') { stop();cmdOn ? closeCmd() : openCmd();return; }
     if (T.id === 'nq' && k === 'escape') { stop();T.value = '';S.search = '';T.blur();wall();return; }
     if (field || cmdOn) return;
+    B.classList.add('hw');   // an on-screen keyboard only types into fields, so this is a real one: show its shortcuts
     if (mod && k === 'z' && !e.shiftKey) { stop();if (!host.toastUndo()) undo();return; }
     if (mod && k === 'c' && cu && win.getSelection().isCollapsed) { doMark('copy');return; }if (mod || e.altKey) return;
     if (k === 'escape') { stop();if (moreOn) closeMore();else if (aaOn) aa(false);else if (peeking) peek(false);else if (menu || cu) { hideMenu();clearSel();cursor(null); }else close();return; }
@@ -833,12 +841,14 @@ export function createStudio({win, host}) {
 
   /* ---------- fit ---------- */
   function fit0() {
-    W = ROOT.clientWidth;H = ROOT.clientHeight;one = W < 760;const fold = W < 1080;B.classList.toggle('fold', fold);B.classList.toggle('one', one);
-    const SIDE = fold ? 0 : 212;LIB = one ? W : fold ? 340 : SIDE + (W > 1500 ? 400 : 372);B.style.setProperty('--mid', one ? W + 'px' : LIB - SIDE + 'px');
+    W = ROOT.clientWidth;H = ROOT.clientHeight;one = W < 760;const tall = !one && W < 1080 && H > W, fold = W < 1080 && !tall;
+    solo = one || tall;edge = fold ? 0 : 12;   // upright tablets: the menu stays, and the list takes the preview's place
+    B.classList.toggle('fold', fold);B.classList.toggle('one', one);B.classList.toggle('solo', solo);B.classList.toggle('roomy', !fold);
+    const SIDE = fold ? 0 : 232;LIB = solo ? W : fold ? 340 : SIDE + (W > 1500 ? 400 : 372);B.style.setProperty('--mid', one ? W + 'px' : tall ? W - SIDE - edge + 'px' : LIB - SIDE + 'px');
     nar = W < 960;
     if (nar) { CW = Math.min(640, W - (one ? 56 : 120));MX = 0;MW = CW;OX = one ? 34 : (W - CW) / 2 + 10; }
     else { CW = cwUser ? clamp(cwUser, 440, 820) : clamp(W * .43, 480, W > 1700 ? 700 : 640);const g = Math.min(380, W - CW - 56 - 100);OX = Math.max(84, (W - CW - 56 - g) / 2);CW = Math.min(CW, maxCW());MX = CW + 56;MW = Math.min(420, W - OX - MX - 28); }
-    const w = W - LIB;S0 = one ? 1 : nar ? clamp((w - 60) / CW, .4, .92) : clamp((w - 60) / (MX + 300), .5, .86);
+    const w = W - LIB - edge;S0 = solo ? 1 : nar ? clamp((w - 60) / CW, .4, .92) : clamp((w - 60) / (MX + 300), .5, .86);
     $('page').style.left = LIB + 'px';$('page').style.width = W + 'px';$('meas').style.left = OX + CW + 16 + 'px';
   }
   function fit() { if (!on) return;const f = openId && P.length ? fOf(sc.scrollTop + H * .36) : null, top = sc.scrollTop < 60;fit0();if (openId) { layout(true);if (pinned) position();else if (f !== null && !top) sc.scrollTop = yOf(f) - H * .36;map(); }applyT();place(true);if (menu) placeMenu(); }
@@ -851,7 +861,7 @@ export function createStudio({win, host}) {
     $('barL').onclick = $('barR').onclick = $('moreH').onclick = e => { const b = e.target.closest('[data-a]');if (b) act(b.dataset.a);else if (e.target.closest('#moreH a,#moreH button')) closeMore(); };
     $('rows').onclick = e => {
       const r = e.target.closest('.row');if (!r) return;const q = e.target.closest('[data-q]'), id = r.dataset.open, L = list(), i = L.findIndex(it => it.id === id), was = i === selIndex(L);
-      if (!was) move(i);if (q) act(q.dataset.q);else if (was || one) open();
+      if (!was) move(i);if (q) act(q.dataset.q);else if (was || solo) open();
     };
     $('rows').ondblclick = e => { if (e.target.closest('.row') && !e.target.closest('[data-q]')) open(); };
     $('peekR').onclick = e => { const r = e.target.closest('.row');if (!r) return;const it = item(r.dataset.open);peek(false);if (readable(it) && it.id !== openId) swap(it.id); };
@@ -919,7 +929,7 @@ export function createStudio({win, host}) {
     B.classList.remove('reading', 'k');bind();fit0();applyT();
     doc.fonts?.ready?.then(() => { if (on && openId) { layout();map();place(true); } });
   }
-  function unmount() { if (!on) return;on = false;ed = null;observer?.disconnect();win.clearTimeout(peekTimer);B.classList.remove('reading', 'k', 'fold', 'one'); }
+  function unmount() { if (!on) return;on = false;ed = null;observer?.disconnect();win.clearTimeout(peekTimer);B.classList.remove('reading', 'k', 'fold', 'one', 'solo', 'roomy'); }
   /* redraw after the library changed underneath, without moving you or interrupting a note */
   function update() {
     if (!on) return;

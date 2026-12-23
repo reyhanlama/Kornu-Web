@@ -1,9 +1,9 @@
 @font-face{font-family:Inter;src:url(/fonts/InterVariable.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:Newsreader;src:url(/fonts/Newsreader.ttf) format("truetype");font-weight:200 800;font-display:swap}
 /* Kornu: off-white and ink. Colour belongs to the reader's own marks. */
-:root{color-scheme:light;--desk:#f4f3f0;--page:#fffefc;--line:#e4e2dc;--hover:#eae8e3;--sel:#fffefc;--cursor:#efede8;--text:#171612;--body:#25231e;--soft:#56534b;--mute:#716d65;--faint:#cfccc4;--btn:#171612;--btnT:#fffefc;--pop:#fffefc;
---ib:#2a45c9;--ir:#d43c25;--ik:#1b1a17;--hy:#ffe57f;--hr:#ffcfc1;--hg:#c5ead1;--ty:#e9bd1b;--tr:#ee7a60;--tg:#4fb277;--shade:23,22,18;--serif:Newsreader,Georgia,serif;--sans:Inter,system-ui,sans-serif;--side:212px;--mid:372px}
-:root[data-theme=dark]{color-scheme:dark;--desk:#141310;--page:#1c1b17;--line:#2e2c27;--hover:#24221e;--sel:#272520;--cursor:#2a2823;--text:#f1ece1;--body:#dcd6ca;--soft:#b4ad9f;--mute:#989184;--faint:#47443c;--btn:#f1ece1;--btnT:#171612;--pop:#272520;
+:root{color-scheme:light;--desk:#edebe5;--on:#fffefc;--field:#e1ded6;--page:#fffefc;--line:#e4e2dc;--hover:#eae8e3;--sel:#fffefc;--cursor:#efede8;--text:#171612;--body:#25231e;--soft:#56534b;--mute:#6b675f;--faint:#cfccc4;--btn:#171612;--btnT:#fffefc;--pop:#fffefc;
+--ib:#2a45c9;--ir:#d43c25;--ik:#1b1a17;--hy:#ffe57f;--hr:#ffcfc1;--hg:#c5ead1;--ty:#e9bd1b;--tr:#ee7a60;--tg:#4fb277;--shade:23,22,18;--serif:Newsreader,Georgia,serif;--sans:Inter,system-ui,sans-serif;--side:232px;--mid:372px}
+:root[data-theme=dark]{color-scheme:dark;--desk:#100f0d;--on:#2a2823;--field:#201e1a;--page:#1c1b17;--line:#2e2c27;--hover:#24221e;--sel:#272520;--cursor:#2a2823;--text:#f1ece1;--body:#dcd6ca;--soft:#b4ad9f;--mute:#989184;--faint:#47443c;--btn:#f1ece1;--btnT:#171612;--pop:#272520;
 --ib:#97a9ff;--ir:#ff8a73;--ik:#f1ece1;--hy:#6b5712;--hr:#6e3527;--hg:#28563a;--ty:#d9b236;--tr:#e27a62;--tg:#5fb583;--shade:0,0,0}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:clip;background:var(--desk);overscroll-behavior:none}
@@ -208,3 +208,25 @@ article figcaption,article .cap{margin:10px 0 0;font:400 13.5px/1.5 var(--sans);
 @media(max-width:1180px){.lp{display:block}.lnote{display:block;padding-top:8px}}
 @media(max-width:860px){.land{display:block}.lin{min-height:78dvh;padding:26px 24px 36px}.lsheet{padding:44px 24px 24px;box-shadow:0 -1px 0 rgba(var(--shade),.06)}.lpens{position:static;margin:14px 0 0 -12px}.lpens button{width:44px;height:44px}.lpens span{font-size:13px}}
 @media(prefers-reduced-motion:reduce){.ls[data-mark],.lnote{animation:none}}
+/* the menu is its own layer: larger, on the desk, beside one rounded card that holds the list and the preview */
+#card{display:none}
+.roomy #card{display:block;position:absolute;left:var(--side);right:12px;top:12px;bottom:12px;border-radius:22px;background:var(--page);box-shadow:0 0 0 1px rgba(var(--shade),.06),0 1px 2px rgba(var(--shade),.05),0 14px 34px -18px rgba(var(--shade),.22)}
+.roomy #side{padding:26px 14px 16px}.roomy .brand{padding:0 12px 22px}.roomy .brand .wordmark{width:84px;height:25.5px}
+.roomy .find{gap:11px;height:40px;padding:0 12px;margin-bottom:16px;border-radius:11px;font-size:14.5px;color:var(--soft);background:var(--field)}.roomy .find:hover{color:var(--text)}.roomy .find kbd{color:var(--soft)}
+.roomy .nav{gap:12px;height:40px;padding:0 12px;border-radius:11px;font-size:15px}.roomy .nav .i{width:20px;height:20px}.roomy .nav b{font-size:13.5px;color:var(--soft)}
+.roomy .nav.on{background:var(--on);box-shadow:0 0 0 1px rgba(var(--shade),.05),0 1px 3px rgba(var(--shade),.08)}.roomy .nav.c{padding-left:44px;height:36px;font-size:14.5px}.roomy .who small{color:var(--soft)}
+@media(pointer:coarse){.roomy .find,.roomy .nav{height:46px;font-size:16px}.roomy .nav.c{height:42px;font-size:15px}.gb,.kb{height:42px}}
+.roomy #mid{top:12px;bottom:12px;overflow:hidden;border-radius:22px 0 0 22px;--stripbg:var(--page)}.roomy #mid .row.on{--stripbg:var(--cursor)}
+.roomy #cur{background:var(--cursor);box-shadow:none}.roomy #mid .qa{background:var(--page)}.roomy #mid .row.on .qa{background:var(--cursor)}
+.roomy #nb{right:12px;top:12px;bottom:12px;border-radius:22px;overflow:hidden;box-shadow:none}
+.roomy #page{box-shadow:-1px 0 0 var(--line)}
+/* upright: no preview; one tap opens a reading and the page slides in over the list */
+.roomy.solo #mid{border-radius:22px}.roomy.solo #rows{padding-right:22px}
+.solo #cur{display:none}.solo .row.on{--stripbg:var(--desk)}.roomy.solo #mid .row.on{--stripbg:var(--page)}.roomy.solo #mid .row.on .qa{background:var(--page)}
+.roomy.solo #nb .hd{padding:24px 24px 8px}.roomy.solo #wall{padding:0 24px 60px}.roomy.solo .chips{order:4;width:100%;margin:0 0 0 -11px}.roomy.solo .art{grid-template-columns:minmax(0,1fr);gap:20px}.roomy.solo .art aside{position:static}
+.qa button:not([aria-label]){width:auto;padding:0 10px}
+.solo .row .qa:has([data-q=retry],[data-q=restore]){display:flex}
+body:not(.solo) #shelfB{display:none}
+/* touch screens hide shortcut hints until a real keyboard is used */
+@media(hover:none) and (pointer:coarse){body:not(.hw) kbd,body:not(.hw) .cr .key{display:none}}
+.fold .nav.on{background:var(--on)}.toast button{flex:none}

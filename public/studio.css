@@ -126,7 +126,7 @@ article ::selection{background:rgba(110,106,96,.26)}
 .ch{padding:14px 16px 5px;font-size:13px;color:var(--mute)}
 #drop{position:absolute;inset:14px;z-index:60;border-radius:20px;border:2px dashed var(--mute);background:color-mix(in srgb,var(--page) 88%,transparent);display:none;place-items:center;font:400 34px var(--serif)}#drop.on{display:grid}
 /* narrower windows: the sidebar folds into a row above the list */
-.fold{--side:0px;--mid:340px}.fold #side{width:var(--mid);bottom:auto;height:60px;flex-direction:row;align-items:center;padding:0 12px 0 16px;gap:2px;z-index:6}
+.fold{--side:0px;--mid:360px}.fold #side{width:var(--mid);bottom:auto;height:60px;flex-direction:row;align-items:center;padding:0 12px 0 16px;gap:2px;z-index:6}
 .fold .brand{padding:0;margin-right:auto}.fold .find{background:none;margin:0;width:36px;padding:0;justify-content:center;font-size:0;gap:0}.fold .find kbd,.fold .gap,.fold .nav.c,.fold .nav b,.fold .nav em{display:none}
 .fold #nav{flex-direction:row}.fold .nav{width:36px;padding:0;justify-content:center;gap:0}.nav em{font-style:normal}
 .fold #mid{top:56px}.fold .hd{padding-top:14px}.fold #nb{padding-top:56px;background:var(--page)}.fold #nb .hd{padding:14px 20px 4px}.fold .chips{margin:0 0 0 -11px;width:100%}.fold #wall{padding:0 20px 60px}.fold .art{grid-template-columns:minmax(0,1fr);gap:20px}.fold .art aside{position:static}
@@ -234,8 +234,9 @@ body:not(.solo) #shelfB{display:none}
 .lefty #map{left:auto;right:14px}.one .lefty #map{left:auto;right:-8px}.lefty #tip{left:auto;right:66px}
 .nleft .note,.nleft .note textarea{text-align:right}
 #aa .seg+.seg{margin-top:8px}
-/* the visible way to save an article */
-.add{display:inline-flex;align-items:center;gap:6px;height:34px;margin:-8px 0 -8px auto;padding:0 12px 0 9px;border-radius:10px;font-size:14px;font-weight:600;color:var(--text);background:var(--hover)}.add:hover{background:var(--faint)}.add .i{width:18px;height:18px}
-@media(pointer:coarse){.add{height:42px;margin-top:-12px;margin-bottom:-12px}}
-#midH:has(.add){flex-wrap:nowrap}#midH:has(.add) h1,.add{flex:none;white-space:nowrap}#midH:has(.add) span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* search, and beside it the visible way to save an article */
+.seek{display:flex;gap:8px;margin-bottom:16px}.seek .find{flex:1;min-width:0;margin:0}
+.add{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:var(--btn);color:var(--btnT)}.add:hover{opacity:.86}.add .i{width:20px;height:20px}
+@media(pointer:coarse){.roomy .add{width:46px;height:46px}}
+.fold .seek{display:contents}.fold .seek .find{flex:0 1 36px}.fold #side{gap:0}.fold .nav,.fold #nav{min-width:0}.fold .add{flex:0 1 32px;width:32px;height:32px;margin:0 4px;border-radius:9px}.fold .add .i{width:18px;height:18px}
 #cmd.adding #cl{height:auto;min-height:0}

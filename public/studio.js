@@ -36,7 +36,7 @@ const URLRE = /^(https?:\/\/\S+|([\w-]+\.)+[a-z]{2,}(:\d+)?([\/?#]\S*)?)$/i;
 const SHELL = `<div id="world">
   <nav id="side" aria-label="Sidebar">
     <div class="brand"><span class="wordmark" role="img" aria-label="Kornu"></span></div>
-    <button class="find" id="openCmd" type="button" aria-label="Find or save"><svg class="i" viewBox="0 0 20 20" style="width:16px;height:16px" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>Find or save <kbd class="mod"></kbd></button>
+    <div class="seek"><button class="find" id="openCmd" type="button" aria-label="Find"><svg class="i" viewBox="0 0 20 20" style="width:16px;height:16px" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>Find <kbd class="mod"></kbd></button><button class="add" id="addB" type="button" aria-label="Add an article link" title="Add an article link" aria-haspopup="dialog">${IC.plus}</button></div>
     <div id="nav"></div>
     <button class="nav" id="acct" type="button" aria-expanded="false" aria-haspopup="true"></button>
   </nav>
@@ -177,7 +177,7 @@ export function createStudio({win, host}) {
     const nb = NB();$('nb').style.display = nb ? '' : 'none';$('mid').style.display = nb ? 'none' : '';if (nb) return wall();
     const L = list(), j = selIndex(L);
     if (j >= 0) S.sel[S.section] = {id:L[j].id, i:j};
-    $('midH').innerHTML = `<h1>${title()}</h1><span>${count(L)}</span><button type="button" class="add" aria-label="Add an article link" aria-haspopup="dialog">${IC.plus}Add</button>`;
+    $('midH').innerHTML = `<h1>${title()}</h1><span>${count(L)}</span>`;
     let c = $('cur');const had = Boolean(c);if (!c) { c = doc.createElement('div');c.id = 'cur';c.setAttribute('aria-hidden', 'true'); }
     const focused = doc.activeElement?.closest?.('#rows .row');
     $('rows').innerHTML = L.map((it, i) => rowH(it, i === j, true)).join('') || `<div class="none">${host.loading() ? 'Opening your library…' : NONE[S.section]}</div>`;
@@ -851,7 +851,7 @@ export function createStudio({win, host}) {
     W = ROOT.clientWidth;H = ROOT.clientHeight;one = W < 760;const tall = !one && W < 1080 && H > W, fold = W < 1080 && !tall;
     solo = one || tall;edge = fold ? 0 : 12;   // upright tablets: the menu stays, and the list takes the preview's place
     B.classList.toggle('fold', fold);B.classList.toggle('one', one);B.classList.toggle('solo', solo);B.classList.toggle('roomy', !fold);
-    const SIDE = fold ? 0 : 232;LIB = solo ? W : fold ? 340 : SIDE + (W > 1500 ? 400 : 372);B.style.setProperty('--mid', one ? W + 'px' : tall ? W - SIDE - edge + 'px' : LIB - SIDE + 'px');
+    const SIDE = fold ? 0 : 232;LIB = solo ? W : fold ? 360 : SIDE + (W > 1500 ? 400 : 372);B.style.setProperty('--mid', one ? W + 'px' : tall ? W - SIDE - edge + 'px' : LIB - SIDE + 'px');
     nar = W < 960;
     if (nar) { CW = Math.min(640, W - (one ? 56 : 120));MX = 0;MW = CW;EX = one ? 34 : (W - CW) / 2 + 10; }
     else { CW = cwUser ? clamp(cwUser, 440, 820) : clamp(W * .43, 480, W > 1700 ? 700 : 640);const g = Math.min(380, W - CW - 56 - 100);EX = Math.max(84, (W - CW - 56 - g) / 2);CW = Math.min(CW, maxCW());MX = CW + 56;MW = Math.min(420, W - EX - MX - 28); }
@@ -864,7 +864,7 @@ export function createStudio({win, host}) {
   function bind() {
     doc.querySelectorAll('.mod').forEach(e => { e.textContent = MOD + 'K'; });
     $('nav').onclick = e => { const b = e.target.closest('[data-s]');if (b) go(b.dataset.s); };
-    $('acct').onclick = accountMenu;$('openCmd').onclick = () => openCmd();$('midH').onclick = e => { if (e.target.closest('.add')) openCmd(true); };$('back').onclick = close;$('aaB').onclick = () => aa(!aaOn);
+    $('acct').onclick = accountMenu;$('openCmd').onclick = () => openCmd();$('addB').onclick = () => openCmd(true);$('back').onclick = close;$('aaB').onclick = () => aa(!aaOn);
     $('barL').onclick = $('barR').onclick = $('moreH').onclick = e => { const b = e.target.closest('[data-a]');if (b) act(b.dataset.a);else if (e.target.closest('#moreH a,#moreH button')) closeMore(); };
     $('rows').onclick = e => {
       const r = e.target.closest('.row');if (!r) return;const q = e.target.closest('[data-q]'), id = r.dataset.open, L = list(), i = L.findIndex(it => it.id === id), was = i === selIndex(L);

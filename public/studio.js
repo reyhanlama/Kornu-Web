@@ -585,6 +585,7 @@ export function createStudio({win, host}) {
 
   /* ---------- progress, strip, end ---------- */
   function chrome() {
+    if (!on) return;
     const it = item(openId);if (!it || !P.length) { $('left').textContent = '';$('crumb').textContent = '';return; }
     const top = sc.scrollTop, max = sc.scrollHeight - H, f = top < 40 ? 0 : top >= max - 4 ? 1 : fOf(top + H * .4);
     if (tGoal === 1 && t > .9 && !pinned) {
@@ -875,7 +876,7 @@ export function createStudio({win, host}) {
     sc.addEventListener('mousedown', e => { pinned = false;downAt = [e.clientX, e.clientY];wasEditing = Boolean(ed);if (menu) hideMenu(); });
     sc.addEventListener('touchmove', () => { pinned = false; }, {passive:true});
     sc.addEventListener('click', pageClick);
-    sc.addEventListener('scroll', () => { host.closeDefinition();chrome();if (t !== 1) view();if (menu) placeMenu(); }, {passive:true});
+    sc.addEventListener('scroll', () => { if (!on) return;host.closeDefinition();chrome();if (t !== 1) view();if (menu) placeMenu(); }, {passive:true});
     $('page').addEventListener('wheel', e => {
       win.cancelAnimationFrame(glideID);pinned = false;
       if (tGoal === 0 && openId) { e.preventDefault();pv = clamp(pv + e.deltaY / S0, 0, Math.max(0, sc.scrollHeight - H / S0 * .8));wheeled = true;view(); }

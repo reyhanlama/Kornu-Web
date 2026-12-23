@@ -9,6 +9,7 @@ import {dictionaryWord} from './public/dictionary.js';
 import * as library from './public/library.js';
 import * as transfer from './public/transfer.js';
 import {createStudio} from './public/studio.js';
+import {landingView,bindLanding} from './public/landing.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
 const html = await readFile(new URL('./public/index.html',import.meta.url),'utf8');
@@ -42,7 +43,7 @@ async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,
   const uploads=[];let rejectSave=false;let authCallback;
   const snapshots=new Map(),assets=new Map(),books=new Map();
   const remote=structuredClone(remoteRows || [{reading_id:item.id,revision:1,data:{item,marks:savedMarks,progress:0,articleNote:''}}]);
-  w.__deps={...library,...transfer,createStudio,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
+  w.__deps={...library,...transfer,createStudio,landingView,bindLanding,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
     putSnapshot:async(id,value)=>snapshots.set(id,value),getSnapshot:async id=>snapshotLookup(id,snapshots),
     putAsset:async(key,blob)=>assets.set(key,blob),getAsset:async key=>assetLookup(key,assets),putBook:async(key,blob)=>books.set(key,blob),getBook:async key=>books.get(key),
     stageRestoreFiles:async(entries,prefix)=>{await stageRestoreHook();for(const entry of entries){if(entry.snapshot)snapshots.set(prefix+'snapshot:'+entry.item.id,entry.snapshot);for(const asset of entry.assets)assets.set(prefix+'asset:'+asset.key,asset.blob);if(entry.book)books.set(prefix+'book:'+entry.item.id,entry.book.blob);}},
@@ -430,4 +431,18 @@ test('mark colours are optional and never change what older marks look like',()=
   assert.deepEqual([{kind:'highlight'},{kind:'underline'},{kind:'note'},{kind:'note',color:'r'},{kind:'note',color:'b'}].map(markStyle),['hl','ul','ul','hl','ul']);
   assert.equal(wholeParagraphNote({kind:'note',paragraphIndex:0,start:0,end:3},['abc']),true);
   assert.equal(wholeParagraphNote({kind:'note',color:'y',paragraphIndex:0,start:0,end:3},['abc']),false);
+});
+
+test('signing out shows a page to mark, and marking it saves nothing',async t=>{
+  const a=await app(t);
+  await a.w.__app.switchAccount(null);a.w.__app.render();
+  const saved=JSON.stringify(a.w.localStorage),line=a.doc.querySelectorAll('.ls')[1];
+  assert.ok(a.doc.querySelector('[data-action=sign-in-google]'));
+  a.doc.querySelector('[data-pen=g]').click();line.click();
+  assert.equal(line.dataset.mark,'g');assert.equal(line.getAttribute('aria-pressed'),'true');
+  a.w.__app.render();
+  assert.equal(a.doc.querySelectorAll('.ls')[1],line,'a repeat render keeps the page and its marks');
+  line.dispatchEvent(new a.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  assert.equal(line.dataset.mark,undefined);
+  assert.equal(JSON.stringify(a.w.localStorage),saved);
 });

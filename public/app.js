@@ -1,3 +1,4 @@
+import {landingView,bindLanding} from './landing.js';
 import { icon } from './icons.js';
 import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, stageRestoreFiles, discardRestoreFiles } from './storage.js';
 import { cloud } from './cloud.js';
@@ -156,12 +157,15 @@ function profileInitials() {
   return profileName().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 }
 
+let shownAccess = '';
+bindLanding(document);
 function accessView() {
   const loading = cloud.configured && !authReady, setup = !cloud.configured;
   const [title,text] = loading ? ['Opening your library.','Checking your profile…'] :
     setup ? ['Kornu needs its account connection.','Connect the Supabase project to use Kornu.'] :
     ['Read with a pen in your hand.',pendingClipURL ? 'Sign in to save the article you just clipped. Kornu finishes saving it when you return.' : 'Save articles, mark the lines worth keeping, and write in the margin.'];
-  return `<main class="access"><span class="wordmark" role="img" aria-label="Kornu"></span><div><h1>${title}</h1><p>${text}</p>${loading || setup ? '' : '<button class="kb" type="button" data-action="sign-in-google">Continue with Google</button><small>Your readings and notes stay with your profile.</small>'}</div><a href="/privacy.html">Privacy</a></main>`;
+  if (!loading && !setup) return landingView(text);
+  return `<main class="access quiet"><span class="wordmark" role="img" aria-label="Kornu"></span><div><h1>${title}</h1><p>${text}</p></div><a href="/privacy.html">Privacy</a></main>`;
 }
 
 function loadSet(key) {
@@ -422,7 +426,7 @@ function setProgress(id,value) {
 function flushProgress() { clearTimeout(progressTimer);const id=progressID;progressID=null;if(id && store.readings.some(item=>item.id===id))save(id); }
 
 function render() {
-  if (!cloud.configured || !authReady || !account) { studio.unmount();$('#app').innerHTML = accessView();return; }
+  if (!cloud.configured || !authReady || !account) { studio.unmount();const view = accessView();if (view !== shownAccess || !$('#app .access')) $('#app').innerHTML = view;shownAccess = view;return; }
   if (!$('#world')) studio.mount($('#app'));
   studio.update();
   indexLibrary();

@@ -3,32 +3,6 @@ export const searchTerms = query => normalizeSearch(query).trim().split(/\s+/).f
 export const matchesSearch = (text, query) => searchTerms(query).every(term => normalizeSearch(text).includes(term));
 export const collectionOf = item => item.trashedAt ? 'trash' : item.archivedAt ? 'archive' : 'active';
 
-function snippet(text, terms) {
-  const normalized = normalizeSearch(text);
-  const at = Math.max(0, ...terms.map(term => normalized.indexOf(term)).filter(index => index >= 0).slice(0, 1));
-  const start = Math.max(0, at - 65), end = Math.min(text.length, start + 200);
-  return `${start ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
-}
-
-// Return locations, never rewritten article text: annotation offsets stay untouched.
-export function findReading(item, marks, articleNote, snapshot, query) {
-  const terms = searchTerms(query);
-  if (!terms.length) return {score:0, text:item.subtitle || '', type:'title'};
-  const paragraphs = snapshot?.paragraphs || item.paragraphs || [];
-  const title = `${item.title} ${item.source} ${item.subtitle || ''}`;
-  const fields = [
-    {type:'title', text:title, score:30},
-    {type:'reading-note', text:articleNote || '', score:20},
-    ...marks.map(mark => ({type:'mark', text:`${mark.note || ''} ${mark.quote}`, markID:mark.id, paragraphIndex:mark.paragraphIndex, score:20})),
-    ...paragraphs.map((text, paragraphIndex) => ({type:'passage', text, paragraphIndex, score:10}))
-  ];
-  const combined = normalizeSearch(fields.map(field => field.text).join(' '));
-  if (!terms.every(term => combined.includes(term))) return null;
-  const match = fields.find(field => terms.every(term => normalizeSearch(field.text).includes(term)))
-    || fields.find(field => terms.some(term => normalizeSearch(field.text).includes(term)));
-  return {...match, text:snippet(match.text, terms)};
-}
-
 const md = text => String(text || '').replace(/([\\`*_{}\[\]<>#|])/g, '\\$1');
 export function notesMarkdown(readings, marks, articleNotes = {}) {
   return readings.map(item => {

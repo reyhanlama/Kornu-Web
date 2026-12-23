@@ -50,7 +50,6 @@ test('clipper captures in a background Kornu tab and offers to open the saved re
   await tick();
   assert.equal(document.querySelector('#page-title').textContent, 'An article');
   assert.equal(document.querySelector('#site-url').value, 'https://kornu.netlify.app/');
-  assert.equal(document.querySelector('.destination-label').textContent, 'Kornu library');
   assert.equal(document.querySelector('#save').disabled, false);
 
   document.querySelector('#save').click();
@@ -64,9 +63,10 @@ test('clipper captures in a background Kornu tab and offers to open the saved re
   assert.deepEqual(Array.from(calls.checked[0].origins), ['https://kornu.netlify.app/*']);
   assert.equal(calls.requested.length, 0);
   assert.deepEqual(calls.removed, [42]);
-  assert.equal(document.querySelector('.save-label').textContent, 'Open reading');
-  assert.equal(document.querySelector('#page-title').textContent, 'Saved to your library.');
-  assert.equal(document.querySelector('#article-context').textContent, 'An article');
+  assert.equal(document.querySelector('.save-label').textContent, 'Open');
+  assert.equal(document.querySelector('#clipper').dataset.view, 'row');
+  assert.equal(document.querySelector('#place-name').textContent, 'Saved to your library');
+  assert.equal(document.querySelector('#page-title').textContent, 'An article');
   assert.equal(document.querySelector('#message').textContent, '');
 
   document.querySelector('#save').click();
@@ -87,7 +87,7 @@ test('changing the destination after saving keeps the current reading link', asy
   site.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   await tick();
   assert.equal(calls.saved.at(-1).kornuSiteURL, 'https://new.kornu.example/');
-  assert.match(document.querySelector('#site-hint').textContent, /saved for your next clip/);
+  assert.match(document.querySelector('#site-hint').textContent, /next save/);
   document.querySelector('#save').click();
   await tick();
   assert.equal(calls.opened.at(-1).url, 'https://kornu.netlify.app/#/reader/reading-1');
@@ -101,8 +101,8 @@ test('clipper waits for sign-in and reuses the pending Kornu tab', async () => {
   await tick();
   document.querySelector('#save').click();
   await tick();
-  assert.equal(document.querySelector('#page-title').textContent, 'Sign in to save.');
-  assert.equal(document.querySelector('.save-label').textContent, 'Continue in Kornu');
+  assert.equal(document.querySelector('#state').textContent, 'Sign in to save.');
+  assert.equal(document.querySelector('.save-label').textContent, 'Sign in');
   assert.match(document.querySelector('#message').textContent, /article is waiting/);
   assert.deepEqual(calls.removed, []);
   document.querySelector('#save').click();
@@ -141,7 +141,6 @@ test('clipper opens an active Kornu reading when the browser disallows hidden ta
   assert.match(calls.opened[1].url, /#\/clip\?url=/);
   assert.equal(calls.closed, 1);
   assert.deepEqual(calls.removed, []);
-  assert.equal(document.querySelector('#page-title').textContent, 'Opening in Kornu.');
   assert.match(document.querySelector('#message').textContent, /active Kornu tab/);
 });
 
@@ -169,9 +168,9 @@ test('clipper shows review when article capture cannot be completed', async () =
   await tick();
   document.querySelector('#save').click();
   await tick();
-  assert.equal(document.querySelector('.save-label').textContent, 'Review capture');
-  assert.equal(document.querySelector('#page-title').textContent, 'Needs a quick check.');
-  assert.equal(document.querySelector('#article-context').textContent, 'Story');
+  assert.equal(document.querySelector('.save-label').textContent, 'Review');
+  assert.equal(document.querySelector('#place-name').textContent, 'Needs a quick check');
+  assert.equal(document.querySelector('#page-title').textContent, 'Story');
   assert.match(document.querySelector('#message').textContent, /returned 403/);
   assert.deepEqual(calls.removed, [42]);
 });
@@ -184,9 +183,9 @@ test('clipper distinguishes a local save from completed profile sync', async () 
   await tick();
   document.querySelector('#save').click();
   await tick();
-  assert.equal(document.querySelector('.save-label').textContent, 'Open reading');
-  assert.equal(document.querySelector('#page-title').textContent, 'Saved on this browser.');
-  assert.match(document.querySelector('#message').textContent, /Profile sync will retry later/);
+  assert.equal(document.querySelector('.save-label').textContent, 'Open');
+  assert.equal(document.querySelector('#place-name').textContent, 'Saved on this browser');
+  assert.match(document.querySelector('#message').textContent, /profile will catch up later/);
   assert.deepEqual(calls.removed, [42]);
 });
 
@@ -198,8 +197,8 @@ test('clipper does not open Kornu if site access is declined', async () => {
   await tick();
   assert.equal(calls.opened.length, 0);
   assert.deepEqual(Array.from(calls.requested[0].origins), ['https://kornu.example/*']);
-  assert.equal(document.querySelector('#page-title').textContent, 'Allow Kornu access.');
-  assert.equal(document.querySelector('.save-label').textContent, 'Allow access & save');
+  assert.equal(document.querySelector('#state').textContent, 'Allow Kornu access.');
+  assert.equal(document.querySelector('.save-label').textContent, 'Allow and save');
   assert.match(document.querySelector('#message').textContent, /needs access to your Kornu site/);
   assert.equal(document.querySelector('#save').disabled, false);
 });
@@ -231,4 +230,35 @@ test('clipper translates Chrome’s raw manifest error into a recovery step', as
   await tick();
   assert.equal(calls.opened.length, 0);
   assert.match(document.querySelector('#message').textContent, /Reload the extension at chrome:\/\/extensions/);
+});
+
+test('a saved reading is shown the way Kornu lists it', async () => {
+  // Markup drawn by rowH, strip and mid in public/studio.js.
+  const kornu = new JSDOM(`<html data-kornu-clip-state="saved" data-kornu-clip-reading-id="r1"><body><div id="midH"><h1>Inbox</h1><span>Keep or archive</span></div><div id="rows"><div class="row" data-open="r1"><span class="t">The real title</span><span class="s"><span>Example</span><span>7 min</span></span><span class="strip" style="width:35%"><i style="flex:0.25 1 0"><u style="width:0%"></u></i><i style="flex:0.75 1 0"><u style="width:0%"></u></i></span></div></div></body></html>`, { runScripts: 'outside-only' });
+  kornu.window.CSS = { escape: (value) => value };
+  const { document, dom } = popup({ url: 'https://www.example.com/story', title: 'Tab title here | Example' });
+  dom.window.chrome.scripting.executeScript = async ({ func }) => [{ result: JSON.parse(JSON.stringify(kornu.window.eval(`(${func})()`))) }];
+  await tick();
+  assert.equal(document.querySelector('#page-title').textContent, 'Tab title here');
+  assert.equal(document.querySelector('#page-host').textContent, 'example.com');
+  document.querySelector('#save').click();
+  await tick();
+  assert.equal(document.querySelector('#place-name').textContent, 'Inbox');
+  assert.equal(document.querySelector('#page-title').textContent, 'The real title');
+  assert.equal(document.querySelector('#page-host').textContent, 'Example');
+  assert.equal(document.querySelector('#length').textContent, '7 min');
+  assert.equal(document.querySelector('#strip').style.width, '35%');
+  assert.deepEqual([...document.querySelectorAll('#strip i')].map((bar) => bar.style.flexGrow), ['0.25', '0.75']);
+});
+
+test('Enter saves, and Enter again opens the reading', async () => {
+  const { document, calls, dom } = popup({ url: 'https://example.com/story', title: 'Story' });
+  await tick();
+  const enter = () => document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  enter();
+  await tick();
+  assert.equal(document.querySelector('.save-label').textContent, 'Open');
+  enter();
+  await tick();
+  assert.equal(calls.opened.at(-1).url, 'https://kornu.netlify.app/#/reader/reading-1');
 });

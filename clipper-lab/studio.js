@@ -25,6 +25,9 @@ let scenario = 'standard';
 let popupHTML;
 let manifest;
 let pendingLoad;
+let reducedMotion = false;
+let theme = 'light';
+let popupCSS = '';
 
 function selectStage(stage) {
   for (const button of document.querySelectorAll('.stage')) {
@@ -46,11 +49,16 @@ function resizePopup() {
   const body = frame.contentDocument?.body;
   if (!body) return;
   const contentHeight = Math.ceil(body.getBoundingClientRect().height);
-  frame.style.height = `${Math.max(330, Math.min(680, contentHeight + 18))}px`;
+  frame.style.height = `${Math.min(600, contentHeight)}px`;
 }
 
 function safeScriptValue(value) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
+}
+
+// The real popup follows the browser's colour scheme; the preview pins it to the chosen theme.
+function themedCSS() {
+  return popupCSS.replaceAll('prefers-color-scheme:dark', theme === 'dark' ? 'min-width:0px' : 'max-width:0px').replaceAll('url("fonts/', `url("${new URL('../extension/fonts/', location.href).href}`);
 }
 
 function loadPopup(autoPlay = false, previewStage = 'auto') {
@@ -58,8 +66,9 @@ function loadPopup(autoPlay = false, previewStage = 'auto') {
   const config = { scenario, manifest, previewStage, ...Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value.trim()])) };
   const extensionBase = new URL('../extension/', location.href).href;
   const mockURL = new URL('mock-chrome.js', location.href).href;
-  const prelude = `<base href="${extensionBase}"><script>window.__clipperPreviewConfig=${safeScriptValue(config)};<\/script><script src="${mockURL}"><\/script>`;
-  const html = popupHTML.replace('<head>', `<head>${prelude}`).replace('<script src="popup.js" defer></script>', `<script src="${extensionBase}popup.js" defer></script>`);
+  const motionStyle = reducedMotion ? '<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>' : '';
+  const prelude = `<base href="${extensionBase}">${motionStyle}<script>window.__clipperPreviewConfig=${safeScriptValue(config)};<\/script><script src="${mockURL}"><\/script>`;
+  const html = popupHTML.replace('<head>', `<head>${prelude}`).replace('<link rel="stylesheet" href="popup.css">', `<style>${themedCSS()}</style>`).replace('</head>', `${motionStyle}</head>`).replace('<script src="popup.js" defer></script>', `<script src="${extensionBase}popup.js" defer></script>`);
   handoff.hidden = true;
   canvasState.textContent = 'READY';
   if (pendingLoad) frame.removeEventListener('load', pendingLoad);
@@ -105,16 +114,37 @@ document.querySelectorAll('.stage').forEach((button) => button.addEventListener(
   selectStage(button.dataset.stage);
   loadPopup(button.dataset.stage !== 'ready', button.dataset.stage === 'ready' ? 'auto' : button.dataset.stage);
 }));
+function pick(selector, button) {
+  for (const other of document.querySelectorAll(selector)) {
+    const selected = other === button;
+    other.classList.toggle('selected', selected);
+    other.setAttribute('aria-pressed', String(selected));
+  }
+}
+document.querySelectorAll('.theme').forEach((button) => button.addEventListener('click', () => {
+  pick('.theme', button);
+  theme = button.dataset.theme;
+  log(`Theme: ${button.textContent}`);
+  loadPopup();
+}));
+document.querySelectorAll('.motion').forEach((button) => button.addEventListener('click', () => {
+  pick('.motion', button);
+  reducedMotion = button.dataset.motion === 'reduced';
+  log(`Motion: ${button.textContent}`);
+  loadPopup();
+}));
 document.querySelector('#apply').addEventListener('click', () => { log('Preview updated'); selectStage('ready'); loadPopup(); });
 document.querySelector('#play').addEventListener('click', () => { selectStage('ready'); loadPopup(true); });
 document.querySelector('#clear-events').addEventListener('click', () => { events.replaceChildren(); log('Event log cleared'); });
 
 try {
-  [popupHTML, manifest] = await Promise.all([
+  [popupHTML, manifest, popupCSS] = await Promise.all([
     fetch('/extension/popup.html').then((response) => response.text()),
-    fetch('/extension/manifest.json').then((response) => response.json())
+    fetch('/extension/manifest.json').then((response) => response.json()),
+    fetch('/extension/popup.css').then((response) => response.text())
   ]);
   selectScenario('standard');
+  if (matchMedia('(prefers-color-scheme: dark)').matches) document.querySelector('.theme[data-theme="dark"]').click();
 } catch (error) {
   log(`Preview could not load: ${error.message}`);
 }

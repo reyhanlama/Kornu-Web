@@ -25,7 +25,7 @@ export async function encodeFile(blob) {
 
 function readingMetadata(item) {
   const result = {};
-  for (const key of ['id','kind','title','source','subtitle','byline','siteName','url','status','issue','savedAt','wordCount','snapshotStored','coverAssetKey','format','filename','fileType','bookLocation','archivedAt','trashedAt','restoredFrom','recoveredFrom']) {
+  for (const key of ['id','kind','title','source','subtitle','byline','siteName','url','status','issue','savedAt','wordCount','snapshotStored','coverAssetKey','format','filename','fileType','bookLocation','archivedAt','trashedAt','keptAt','restoredFrom','recoveredFrom']) {
     if (item[key] !== undefined) result[key] = item[key];
   }
   if (!item.snapshotStored) {
@@ -102,7 +102,7 @@ export function validateBackup(value, sanitizeHTML) {
     for (const key of ['title','source','subtitle','byline','siteName','url','issue','savedAt','format','filename','fileType']) item[key] = text(item[key]);
     item.status = ['ready','needsReview'].includes(item.status) ? item.status : 'needsReview';
     item.snapshotStored = raw.snapshotStored === true;
-    for (const key of ['archivedAt','trashedAt']) item[key] = typeof raw[key] === 'string' && Number.isFinite(Date.parse(raw[key])) ? raw[key] : null;
+    for (const key of ['archivedAt','trashedAt','keptAt']) item[key] = typeof raw[key] === 'string' && Number.isFinite(Date.parse(raw[key])) ? raw[key] : null;
     if (!item.snapshotStored && item.kind !== 'book') Object.assign(item, cleanContent(raw));
     if (item.coverAssetKey) requireValue(typeof item.coverAssetKey === 'string', 'A cover reference is invalid.');
     // Only internally generated provenance is used; untrusted metadata cannot suppress a restore.
@@ -122,7 +122,7 @@ export function validateBackup(value, sanitizeHTML) {
     requireValue(plain(raw) && safeID(raw.id) && !markIDs.has(raw.id) && ids.has(raw.readingID) && ['highlight','underline','note'].includes(raw.kind) && typeof raw.quote === 'string' && (raw.note === undefined || typeof raw.note === 'string'), 'An annotation is invalid.');
     requireValue(Number.isInteger(raw.paragraphIndex) && raw.paragraphIndex >= 0 && Number.isInteger(raw.start) && raw.start >= 0 && Number.isInteger(raw.end) && raw.end > raw.start, 'An annotation has invalid passage offsets.');
     markIDs.add(raw.id);
-    result.marks.push({id:raw.id,readingID:raw.readingID,kind:raw.kind,quote:raw.quote,note:text(raw.note),paragraphIndex:raw.paragraphIndex,start:raw.start,end:raw.end,createdAt:Number.isFinite(Date.parse(raw.createdAt))?raw.createdAt:new Date(0).toISOString()});
+    result.marks.push({id:raw.id,readingID:raw.readingID,kind:raw.kind,quote:raw.quote,note:text(raw.note),paragraphIndex:raw.paragraphIndex,start:raw.start,end:raw.end,...(['y','r','g','b'].includes(raw.color)?{color:raw.color}:{}),createdAt:Number.isFinite(Date.parse(raw.createdAt))?raw.createdAt:new Date(0).toISOString()});
   }
   for (const raw of value.assets || []) {
     requireValue(plain(raw) && typeof raw.key === 'string' && /^[a-zA-Z0-9_-]+:image:\d+$/.test(raw.key) && ids.has(raw.key.split(':')[0]) && !assetKeys.has(raw.key), 'An image has an invalid identity.');
@@ -160,6 +160,8 @@ export async function readingFingerprint(archive, id) {
   metadata.coverAssetKey = metadata.coverAssetKey?.split(':image:')[1] || null;
   metadata.snapshotStored = metadata.snapshotStored === true;
   metadata.archivedAt = metadata.archivedAt || null;metadata.trashedAt = metadata.trashedAt || null;
+  // Colour and Inbox state are newer than some backups: absent and default must match.
+  if (!metadata.keptAt) delete metadata.keptAt;
   for (const key of ['source','subtitle','byline','siteName','url','issue','format','filename','fileType']) metadata[key] ||= '';
   const marks = archive.marks.filter(m=>m.readingID===id).map(({id,readingID,...mark})=>mark).sort((a,b)=>JSON.stringify(canonical(a)).localeCompare(JSON.stringify(canonical(b))));
   const files = archive.assets.filter(a=>a.key.startsWith(id+':image:')).map(a=>({key:a.key.split(':image:')[1],data:a.data})).sort((a,b)=>a.key.localeCompare(b.key));

@@ -33,7 +33,15 @@ function startCapture() {
   }, delay));
 }
 
+// What the Kornu tab's list shows for the reading. Real saves read this from the page.
+const previewRow = () => ({
+  list: 'Inbox', title: preview.articleTitle, source: preview.source || 'example.com',
+  length: preview.scenario === 'review' ? 'Needs review' : '8 min', width: preview.scenario === 'review' ? 24 : 58,
+  parts: (preview.scenario === 'review' ? [1] : [.07, .13, .1, .16, .06, .14, .12, .15, .07]).map((size) => ({ size, read: 0 }))
+});
+
 window.chrome = {
+  commands: { getAll: async () => [{ name: '_execute_action', shortcut: '⇧⌘K' }] },
   runtime: { getManifest: () => preview.manifest },
   storage: { local: {
     get: async () => ({ kornuSiteURL: savedSiteURL }),
@@ -63,7 +71,7 @@ window.chrome = {
     remove: async () => { announce('Background tab closed'); },
     update: async () => { announce('Kornu tab brought forward'); }
   },
-  scripting: { executeScript: async () => [{ result: { state: clipState, readingID, issue: preview.scenario === 'review' ? 'This site did not return a readable article.' : '' } }] }
+  scripting: { executeScript: async () => [{ result: { state: clipState, readingID, issue: preview.scenario === 'review' ? 'This site did not return a readable article.' : '', row: /^(saved|review)/.test(clipState) ? previewRow() : null } }] }
 };
 
 window.close = () => announce('Popup closed', 'handoff');

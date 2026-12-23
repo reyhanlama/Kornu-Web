@@ -8,32 +8,37 @@
     <script src="popup.js" defer></script>
   </head>
   <body>
-    <main class="clipper">
+    <main class="clipper" id="clipper" data-view="page">
+      <div class="sheet" aria-hidden="true"></div>
+
       <header class="masthead">
-        <img src="wordmark.svg" alt="Kornu" width="112" height="34">
+        <img src="wordmark.svg" alt="Kornu" width="72" height="22">
       </header>
 
-      <section class="clip-content" aria-labelledby="page-title">
-        <div class="source-row"><p class="source-line"><span>From</span><strong class="page-host" id="page-host"></strong></p><span class="status-mark" id="status-mark" hidden aria-hidden="true"></span></div>
+      <div class="place" id="place" role="status" hidden><h2 id="place-name"></h2><span id="place-note"></span></div>
+
+      <section class="reading" aria-labelledby="page-title">
+        <p class="source"><span class="page-host" id="page-host"></span><span id="length"></span></p>
         <h1 id="page-title">Reading this tab…</h1>
-        <p class="article-context" id="article-context" hidden></p>
-        <button id="save" type="button" disabled>
-          <span class="save-label">Save reading</span>
-          <span class="save-symbol" aria-hidden="true">→</span>
-        </button>
-        <div class="capture-steps" id="capture-steps" hidden aria-hidden="true">
-          <span></span><span></span><span></span>
-        </div>
-        <p id="message" role="status" aria-live="polite"></p>
+        <span class="strip" id="strip" aria-hidden="true"></span>
       </section>
 
+      <footer class="foot" id="foot">
+        <div class="say" role="status" aria-live="polite"><strong id="state"></strong><p id="message"></p></div>
+        <button id="save" type="button" disabled>
+          <span class="save-label">Save</span>
+          <svg class="enter" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 4v3.500a1.500 1.500 0 0 1-1.500 1.500H3.500M6 6.500 3.500 9 6 11.500"/></svg>
+        </button>
+      </footer>
+
       <details class="site-settings">
-        <summary><span class="destination-label">Kornu library</span><span class="change-label">Settings</span></summary>
+        <summary aria-label="Settings" title="Settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.500 6.500h7M14.500 6.500h2M3.500 13.500h2M9.500 13.500h7"/><circle cx="12.500" cy="6.500" r="2"/><circle cx="7.500" cy="13.500" r="2"/></svg></summary>
         <div class="site-settings-body">
           <label for="site-url">Kornu web address</label>
           <input id="site-url" type="url" spellcheck="false" placeholder="https://your-site.netlify.app/">
-          <p id="site-hint" role="status" aria-live="polite">Choose where future saves open your library.</p>
-          <a class="privacy-link" href="https://kornu.netlify.app/privacy.html" target="_blank" rel="noopener noreferrer">Privacy at Kornu ↗</a>
+          <p id="site-hint" role="status" aria-live="polite">Choose where your saves go.</p>
+          <p class="shortcut" id="shortcut" hidden><span>Open the clipper</span><kbd></kbd></p>
+          <a class="privacy-link" href="https://kornu.netlify.app/privacy.html" target="_blank" rel="noopener noreferrer">Privacy at Kornu</a>
         </div>
       </details>
     </main>

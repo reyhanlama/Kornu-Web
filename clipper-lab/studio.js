@@ -49,7 +49,7 @@ function resizePopup() {
   const body = frame.contentDocument?.body;
   if (!body) return;
   const contentHeight = Math.ceil(body.getBoundingClientRect().height);
-  frame.style.height = `${Math.max(330, Math.min(680, contentHeight + 18))}px`;
+  frame.style.height = `${Math.min(600, contentHeight)}px`;
 }
 
 function safeScriptValue(value) {

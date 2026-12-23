@@ -230,3 +230,12 @@ body:not(.solo) #shelfB{display:none}
 /* touch screens hide shortcut hints until a real keyboard is used */
 @media(hover:none) and (pointer:coarse){body:not(.hw) kbd,body:not(.hw) .cr .key{display:none}}
 .fold .nav.on{background:var(--on)}.toast button{flex:none}
+/* left-handed: the strip moves to the right, opposite the notes */
+.lefty #map{left:auto;right:14px}.one .lefty #map{left:auto;right:-8px}.lefty #tip{left:auto;right:66px}
+.nleft .note,.nleft .note textarea{text-align:right}
+#aa .seg+.seg{margin-top:8px}
+/* the visible way to save an article */
+.add{display:inline-flex;align-items:center;gap:6px;height:34px;margin:-8px 0 -8px auto;padding:0 12px 0 9px;border-radius:10px;font-size:14px;font-weight:600;color:var(--text);background:var(--hover)}.add:hover{background:var(--faint)}.add .i{width:18px;height:18px}
+@media(pointer:coarse){.add{height:42px;margin-top:-12px;margin-bottom:-12px}}
+#midH:has(.add){flex-wrap:nowrap}#midH:has(.add) h1,.add{flex:none;white-space:nowrap}#midH:has(.add) span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cmd.adding #cl{height:auto;min-height:0}

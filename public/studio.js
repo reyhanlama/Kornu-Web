@@ -14,6 +14,7 @@ const IC = {
   library: ic('M4 4v12M8 4v12M11.500 4.500l3.800 11.300'),
   notebook: ic('M4 16l.8-3.300L13.200 4.300a1.700 1.700 0 0 1 2.500 2.500L7.300 15.200zM11 16h5'),
   arch: ic('M3 4h14v3.500H3zM4.500 7.500V16h11V7.500M8 11h4'),
+  plus: ic('M10 4.500v11M4.500 10h11'),
   back: ic('M12 4.500 6.500 10l5.500 5.500'),
   dots: '<svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.500 10h.01M10 10h.01M15.500 10h.01" style="stroke-width:2.600"/></svg>'
 };
@@ -73,6 +74,7 @@ export function createStudio({win, host}) {
   let places = {};                       // where you stopped in each reading, and when you last opened it, on this device
   let fs = clamp(Number(stored('kornu.text-size.v1', 20)) || 20, 16, 28), hlc = 'y', undoS = [], openId = null, linger = null;
   let W = 1440, H = 900, LIB = 584, CW = 620, cwUser = Number(stored('kornu.text-width.v1', 0)) || 0, MX = 676, OX = 200, MW = 360, nar = false, one = false, solo = false, edge = 0;
+  let lefty = stored('kornu.hand.v1', 'right') === 'left', EX = 84;   // left-handed: notes to the left of the text, the strip on the right; EX is the text's distance from the window edge
   let S0 = .7, SS = 1, t = 0, tGoal = 0, vel = 0, pv = 0, hot = null, fresh = null, cu = null, menu = null, ed = null;
   let artKey = '', P = [], textNodes = new Map(), geo = new Map(), aim = null, pinned = false, wheeled = false, touch = false;
 
@@ -175,7 +177,7 @@ export function createStudio({win, host}) {
     const nb = NB();$('nb').style.display = nb ? '' : 'none';$('mid').style.display = nb ? 'none' : '';if (nb) return wall();
     const L = list(), j = selIndex(L);
     if (j >= 0) S.sel[S.section] = {id:L[j].id, i:j};
-    $('midH').innerHTML = `<h1>${title()}</h1><span>${count(L)}</span>`;
+    $('midH').innerHTML = `<h1>${title()}</h1><span>${count(L)}</span><button type="button" class="add" aria-label="Add an article link" aria-haspopup="dialog">${IC.plus}Add</button>`;
     let c = $('cur');const had = Boolean(c);if (!c) { c = doc.createElement('div');c.id = 'cur';c.setAttribute('aria-hidden', 'true'); }
     const focused = doc.activeElement?.closest?.('#rows .row');
     $('rows').innerHTML = L.map((it, i) => rowH(it, i === j, true)).join('') || `<div class="none">${host.loading() ? 'Opening your library…' : NONE[S.section]}</div>`;
@@ -347,6 +349,7 @@ export function createStudio({win, host}) {
   }
   const size = p => fs * (SCALE[P[p]?.tagName] || 1);
   const nW = () => Math.min(nar ? CW : 320, MW);
+  const noteX = () => lefty ? -56 - nW() : MX, mx = x => lefty ? CW - x : x;   // the page is laid out for the right hand and mirrored for the left
   function anchorY(m) {
     if (m.article) return 0;
     if (P[m.paragraphIndex] && Number.isInteger(m.start) && (m.quote === undefined || fits(m))) { const r = rects(segOf(m))[0];if (r) return r.y; }
@@ -395,7 +398,7 @@ export function createStudio({win, host}) {
     /* 4. place it; nothing in the margin may sit on top of anything else */
     if (nar) { const y = {};blocks.forEach(b => { const el = pEl(b.p);y[b.p] = y[b.p] ?? (el ? el.offsetTop + el.offsetHeight + 14 : 0);b.x = 0;b.fin = y[b.p];y[b.p] += b.h + 14; }); }
     else {
-      blocks.forEach(b => { const r = geo.get(b.m.id)?.r?.[0], el = pEl(b.p);b.x = MX;b.top = b.m.article ? (art.querySelector('h1')?.offsetTop || 0) + 10 : r ? r.y + r.h * .12 : el ? el.offsetTop + 3 : 0; });
+      blocks.forEach(b => { const r = geo.get(b.m.id)?.r?.[0], el = pEl(b.p);b.x = noteX();b.top = b.m.article ? (art.querySelector('h1')?.offsetTop || 0) + 10 : r ? r.y + r.h * .12 : el ? el.offsetTop + 3 : 0; });
       let floor = -1e6;blocks.sort((a, b) => a.top - b.top).forEach(b => { b.fin = Math.max(b.top, floor);floor = b.fin + b.h + 14; });
     }
     for (const b of blocks) {
@@ -408,8 +411,8 @@ export function createStudio({win, host}) {
   function link() {
     $('lk')?.remove();const m = hot && findMark(hot), g = m && geo.get(m.id);
     if (nar || !g?.r?.length || g.y === undefined) return;
-    const r = g.r[g.r.length - 1], y = r.y + r.h * 1.12, x = r.x + r.w, ny = g.y + 12, far = CW - x > 40;
-    $('over').insertAdjacentHTML('beforeend', `<path id="lk" class="s" d="${far ? `M${r1(x - 2)} ${r1(y)}L${r1(CW)} ${r1(y)}C${r1(MX - 28)} ${r1(y)} ${MX - 32} ${r1(ny)} ${MX - 9} ${r1(ny)}` : `M${r1(x + 5)} ${r1(r.y + r.h * .55)}C${r1(x + (MX - x) * .6)} ${r1(r.y + r.h * .55)} ${MX - 34} ${r1(ny)} ${MX - 9} ${r1(ny)}`}" stroke="var(--ib)" stroke-width="1.3" opacity=".55"/>`);
+    const r = lefty ? g.r[0] : g.r[g.r.length - 1], y = r.y + r.h * 1.12, x = lefty ? CW - r.x : r.x + r.w, ny = g.y + 12, far = CW - x > 40;
+    $('over').insertAdjacentHTML('beforeend', `<path id="lk" class="s" d="${far ? `M${r1(mx(x - 2))} ${r1(y)}L${r1(mx(CW))} ${r1(y)}C${r1(mx(MX - 28))} ${r1(y)} ${mx(MX - 32)} ${r1(ny)} ${mx(MX - 9)} ${r1(ny)}` : `M${r1(mx(x + 5))} ${r1(r.y + r.h * .55)}C${r1(mx(x + (MX - x) * .6))} ${r1(r.y + r.h * .55)} ${mx(MX - 34)} ${r1(ny)} ${mx(MX - 9)} ${r1(ny)}`}" stroke="var(--ib)" stroke-width="1.3" opacity=".55"/>`);
   }
   function setHot(id) { if (hot === id) return;hot = id;layout(); }
 
@@ -515,7 +518,7 @@ export function createStudio({win, host}) {
 
   /* ---------- library and page: one surface, one spring ---------- */
   const rest = y => y < 300 ? 0 : y;   // never leave the title cut in half beside the list
-  function view() { const y = sc.scrollTop, u = clamp(t, 0, 1.02);SS = S0 + (1 - S0) * u;const Y = pv + (y - pv) * u, x0 = solo ? OX : 36, clear = edge && !solo ? Math.max(0, 90 - 104 * S0) * (1 - Math.min(u, 1)) : 0;   // keeps a small title below the buttons
+  function view() { const y = sc.scrollTop, u = clamp(t, 0, 1.02);SS = S0 + (1 - S0) * u;const Y = pv + (y - pv) * u, x0 = solo ? OX : lefty && !nar ? 36 - noteX() * S0 : 36, clear = edge && !solo ? Math.max(0, 90 - 104 * S0) * (1 - Math.min(u, 1)) : 0;   // keeps a small title below the buttons
     sheet.style.transform = `translate3d(${x0 + (OX - x0) * u}px,${y - SS * Y + clear}px,0) scale(${SS})`; }
   let glideID = 0;
   function glide(y) {
@@ -727,7 +730,7 @@ export function createStudio({win, host}) {
     if (i >= 0) { if (cu && cu.i === i && cu.j === i) { cursor(null);return; }cursor({i, j:i});menu = {segs:[L[i]]};drawMenu();return; }
     if (cu) { cursor(null);return; }
     /* click the empty margin to write beside that paragraph, or beside the title about the whole reading */
-    if (!nar && p[0] > MX - 10) {
+    if (!nar && mx(p[0]) > MX - 10) {
       const first = P.find(Boolean), end = $('end');if (!first || p[1] > end.offsetTop) return;
       if (p[1] < first.offsetTop - 20) { edit(articleNoteMark(openId, host.articleNote(openId)));return; }
       let q = -1;P.forEach((el, n) => { if (el.offsetTop <= p[1] && paras()[n]?.trim()) q = n; });if (q < 0) return;
@@ -740,15 +743,18 @@ export function createStudio({win, host}) {
   let aaOn = false;const isDark = () => ROOT.dataset.theme === 'dark';
   function aa(v = aaOn) {
     aaOn = v;$('aaB').setAttribute('aria-expanded', aaOn);if (!aaOn) { $('aaH').innerHTML = '';return; }const dk = isDark();
-    $('aaH').innerHTML = `<div class="sheetp" id="aa"><div class="rowx"><span style="font-size:16px" aria-hidden="true">A</span><input id="fsz" type="range" min="16" max="28" step=".25" value="${fs}" aria-label="Text size"><span style="font-size:27px" aria-hidden="true">A</span></div><div class="seg"><button type="button" class="${dk ? '' : 'on'}" aria-pressed="${!dk}" data-k="light">Light</button><button type="button" class="${dk ? 'on' : ''}" aria-pressed="${dk}" data-k="dark">Dark</button></div></div>`;
+    $('aaH').innerHTML = `<div class="sheetp" id="aa"><div class="rowx"><span style="font-size:16px" aria-hidden="true">A</span><input id="fsz" type="range" min="16" max="28" step=".25" value="${fs}" aria-label="Text size"><span style="font-size:27px" aria-hidden="true">A</span></div><div class="seg"><button type="button" class="${dk ? '' : 'on'}" aria-pressed="${!dk}" data-k="light">Light</button><button type="button" class="${dk ? 'on' : ''}" aria-pressed="${dk}" data-k="dark">Dark</button></div><div class="seg" role="group" aria-label="Writing hand">${[['left', 'Left-handed'], ['right', 'Right-handed']].map(([k, l]) => `<button type="button" class="${lefty === (k === 'left') ? 'on' : ''}" aria-pressed="${lefty === (k === 'left')}" data-hand="${k}">${l}</button>`).join('')}</div></div>`;
     $('fsz').oninput = e => resize(Number(e.target.value));$('fsz').onchange = () => map();
-    $('aa').onclick = e => { const b = e.target.closest('[data-k]');if (b) { host.setTheme(b.dataset.k);aa(); } };
+    $('aa').onclick = e => { const h = e.target.closest('[data-hand]');if (h) { setHand(h.dataset.hand === 'left');aa();$('aa').querySelector(`[data-hand="${h.dataset.hand}"]`).focus({preventScroll:true});return; }const b = e.target.closest('[data-k]');if (b) { host.setTheme(b.dataset.k);aa(); } };
   }
   /* keep the line under your eyes where it is while the text reflows around it */
   function reflow(change) { const eye = H * .36, at = fOf(sc.scrollTop + eye), top = sc.scrollTop < 60;change();layout(true);if (!top) sc.scrollTop = yOf(at) - eye;thumbAt();if (menu) placeMenu(); }
   function resize(v) { v = clamp(v, 16, 28);if (v !== fs) { reflow(() => { fs = v; });keep('kornu.text-size.v1', fs); } }
-  const maxCW = () => Math.min(820, W - OX - 56 - 220 - 28);
-  function setCW(v) { v = clamp(v, 440, Math.max(440, maxCW()));if (v === CW) return;reflow(() => { cwUser = CW = v;MX = CW + 56;MW = Math.min(420, W - OX - MX - 28);$('meas').style.left = OX + CW + 16 + 'px'; });keep('kornu.text-width.v1', cwUser); }
+  function setHand(left) { if (left === lefty) return;keep('kornu.hand.v1', left ? 'left' : 'right');reflow(() => { lefty = left;fit0(); });applyT(); }
+  /* which side the text sits on, and the handle that sets its width */
+  function sides() { OX = lefty ? W - EX - CW : EX;$('page').classList.toggle('lefty', lefty);$('page').classList.toggle('nleft', lefty && !nar);$('meas').style.left = (lefty ? OX - 40 : OX + CW + 16) + 'px'; }
+  const maxCW = () => Math.min(820, W - EX - 56 - 220 - 28);
+  function setCW(v) { v = clamp(v, 440, Math.max(440, maxCW()));if (v === CW) return;reflow(() => { cwUser = CW = v;MX = CW + 56;MW = Math.min(420, W - EX - MX - 28);sides(); });keep('kornu.text-width.v1', cwUser); }
   let widthDrag = null;
 
   /* ---------- menus: this reading, and your account ---------- */
@@ -765,14 +771,15 @@ export function createStudio({win, host}) {
   }
 
   /* ---------- find or save ---------- */
-  let cI = 0, cL = [], cmdOn = false, cmdFrom = null;
-  function openCmd() { finishEdit();closeMore();aa(false);hideMenu();peek(false);cmdFrom = doc.activeElement;cmdOn = true;$('cmdW').classList.add('on');$('cq').value = '';cI = 0;cmd();$('cq').focus(); }
+  let cI = 0, cL = [], cmdOn = false, cmdFrom = null, adding = false;   // adding: the same box, asking only for a link
+  function openCmd(add) { adding = add === true;const ask = adding ? 'Paste a link to an article' : 'Find a passage, or paste a link';$('cq').placeholder = ask;$('cq').setAttribute('aria-label', ask);$('cmd').classList.toggle('adding', adding);$('cq').inputMode = adding ? 'url' : 'text';$('cmd').setAttribute('aria-label', adding ? 'Add a link' : 'Find or save'); finishEdit();closeMore();aa(false);hideMenu();peek(false);cmdFrom = doc.activeElement;cmdOn = true;$('cmdW').classList.add('on');$('cq').value = '';cI = 0;cmd();$('cq').focus(); }
   function closeCmd() { cmdOn = false;$('cmdW').classList.remove('on');$('cq').blur();if (cmdFrom?.isConnected && cmdFrom !== B) cmdFrom.focus({preventScroll:true});cmdFrom = null; }
   const folded = new WeakMap(), fold = list => { if (!folded.has(list)) folded.set(list, list.map(normalizeSearch));return folded.get(list); };
   function cmd() {
     const raw = $('cq').value.trim(), q = raw.toLowerCase(), terms = searchTerms(raw), has = text => terms.every(term => text.includes(term)), inText = text => has(normalizeSearch(text)), o = [], all = host.readings().filter(it => !it.trashedAt);
     const mk = (s, near) => { let i = q ? s.toLowerCase().indexOf(q) : -1;if (near && i > 110) { const cut = i - 70;s = '… ' + s.slice(cut);i = s.toLowerCase().indexOf(q); }return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<mark>' + esc(s.slice(i, i + q.length)) + '</mark>' + esc(s.slice(i + q.length)); };
     if (URLRE.test(raw)) o.push({g:'Save', h:'to Inbox', x:'Save ' + esc(raw.replace(/^https?:\/\//, '').slice(0, 60)), run:() => save(raw)});
+    if (adding) { cL = o;cI = 0;$('cl').innerHTML = o.length ? `<button type="button" role="option" id="cr0" aria-selected="true" tabindex="-1" class="cr on" data-r="0"><span class="x">${o[0].x}</span><span class="h">to Inbox</span></button>` : `<div class="none" style="padding:18px 16px;max-width:none">${raw ? 'That isn’t a web address yet. It should look like example.com/article.' : 'Kornu saves a copy of the article to your Inbox.'}</div>`;$('cq').setAttribute('aria-activedescendant', o.length ? 'cr0' : '');return; }
     all.filter(it => !q || inText(`${it.title} ${it.source} ${it.byline || ''}`)).sort((a, b) => (places[b.id]?.at || 0) - (places[a.id]?.at || 0) || byDate(a, b)).slice(0, q ? 6 : 5).forEach(it => o.push({g:'Readings', x:mk(it.title), h:it.source, run:() => jump(it.id)}));
     if (tGoal && P.length) readingOutline(textOf(item(openId))).filter(s => !q || inText(s.label)).slice(0, q ? 4 : 12).forEach(s => o.push({g:'In this reading', x:mk(s.label), h:'', run:() => glide(P[s.index].offsetTop - 90)}));
     if (q.length > 2) {
@@ -787,7 +794,7 @@ export function createStudio({win, host}) {
       if (host.indexing()) o.push({g:'Passages', x:'Still opening some saved articles…', h:'', run:() => {}});
     }
     [['inbox', 'G I'], ['now', 'G R'], ['library', 'G L'], ['notebook', 'G N'], ['archive', ''], ['trash', '']].filter(x => q ? TITLES[x[0]].toLowerCase().includes(q) : x[1]).forEach(([s, h]) => o.push({g:'Go to', x:mk(TITLES[s]), h, run:() => { close();go(s); }}));
-    [[isDark() ? 'Switch to light' : 'Switch to dark', '', () => host.setTheme(isDark() ? 'light' : 'dark')], ['Keyboard shortcuts', '?', () => host.shortcuts()]].filter(x => !q || x[0].toLowerCase().includes(q)).forEach(([x, h, run]) => o.push({g:'Kornu', x:mk(x), h, run}));
+    [[isDark() ? 'Switch to light' : 'Switch to dark', '', () => host.setTheme(isDark() ? 'light' : 'dark')], [lefty ? 'Switch to right-handed reading' : 'Switch to left-handed reading', '', () => setHand(!lefty)], ['Keyboard shortcuts', '?', () => host.shortcuts()]].filter(x => !q || x[0].toLowerCase().includes(q)).forEach(([x, h, run]) => o.push({g:'Kornu', x:mk(x), h, run}));
     cL = o;cI = clamp(cI, 0, Math.max(0, o.length - 1));let g = '';
     $('cl').innerHTML = o.map((r, i) => (r.g !== g ? `<div class="ch" role="presentation">${g = r.g}</div>` : '') + `<button type="button" role="option" id="cr${i}" aria-selected="${i === cI}" tabindex="-1" class="cr ${i === cI ? 'on' : ''}" data-r="${i}"><span class="x ${r.p ? 'p' : ''}">${r.x}</span><span class="h${/^(G .|.)$/.test(r.h) ? ' key' : ''}">${esc(r.h)}</span></button>`).join('') || '<div class="none" style="padding:18px 16px">No match. Paste a web address to save something new.</div>';
     $('cq').setAttribute('aria-activedescendant', o.length ? `cr${cI}` : '');
@@ -846,10 +853,10 @@ export function createStudio({win, host}) {
     B.classList.toggle('fold', fold);B.classList.toggle('one', one);B.classList.toggle('solo', solo);B.classList.toggle('roomy', !fold);
     const SIDE = fold ? 0 : 232;LIB = solo ? W : fold ? 340 : SIDE + (W > 1500 ? 400 : 372);B.style.setProperty('--mid', one ? W + 'px' : tall ? W - SIDE - edge + 'px' : LIB - SIDE + 'px');
     nar = W < 960;
-    if (nar) { CW = Math.min(640, W - (one ? 56 : 120));MX = 0;MW = CW;OX = one ? 34 : (W - CW) / 2 + 10; }
-    else { CW = cwUser ? clamp(cwUser, 440, 820) : clamp(W * .43, 480, W > 1700 ? 700 : 640);const g = Math.min(380, W - CW - 56 - 100);OX = Math.max(84, (W - CW - 56 - g) / 2);CW = Math.min(CW, maxCW());MX = CW + 56;MW = Math.min(420, W - OX - MX - 28); }
-    const w = W - LIB - edge;S0 = solo ? 1 : nar ? clamp((w - 60) / CW, .4, .92) : clamp((w - 60) / (MX + 300), .5, .86);
-    $('page').style.left = LIB + 'px';$('page').style.width = W + 'px';$('meas').style.left = OX + CW + 16 + 'px';
+    if (nar) { CW = Math.min(640, W - (one ? 56 : 120));MX = 0;MW = CW;EX = one ? 34 : (W - CW) / 2 + 10; }
+    else { CW = cwUser ? clamp(cwUser, 440, 820) : clamp(W * .43, 480, W > 1700 ? 700 : 640);const g = Math.min(380, W - CW - 56 - 100);EX = Math.max(84, (W - CW - 56 - g) / 2);CW = Math.min(CW, maxCW());MX = CW + 56;MW = Math.min(420, W - EX - MX - 28); }
+    const w = W - LIB - edge;S0 = solo ? 1 : nar ? clamp((w - 60) / CW, .4, .92) : clamp((w - 60) / (MX + (lefty ? nW() : 300)), .5, .86);
+    $('page').style.left = LIB + 'px';$('page').style.width = W + 'px';sides();
   }
   function fit() { if (!on) return;const f = openId && P.length ? fOf(sc.scrollTop + H * .36) : null, top = sc.scrollTop < 60;fit0();if (openId) { layout(true);if (pinned) position();else if (f !== null && !top) sc.scrollTop = yOf(f) - H * .36;map(); }applyT();place(true);if (menu) placeMenu(); }
 
@@ -857,7 +864,7 @@ export function createStudio({win, host}) {
   function bind() {
     doc.querySelectorAll('.mod').forEach(e => { e.textContent = MOD + 'K'; });
     $('nav').onclick = e => { const b = e.target.closest('[data-s]');if (b) go(b.dataset.s); };
-    $('acct').onclick = accountMenu;$('openCmd').onclick = openCmd;$('back').onclick = close;$('aaB').onclick = () => aa(!aaOn);
+    $('acct').onclick = accountMenu;$('openCmd').onclick = () => openCmd();$('midH').onclick = e => { if (e.target.closest('.add')) openCmd(true); };$('back').onclick = close;$('aaB').onclick = () => aa(!aaOn);
     $('barL').onclick = $('barR').onclick = $('moreH').onclick = e => { const b = e.target.closest('[data-a]');if (b) act(b.dataset.a);else if (e.target.closest('#moreH a,#moreH button')) closeMore(); };
     $('rows').onclick = e => {
       const r = e.target.closest('.row');if (!r) return;const q = e.target.closest('[data-q]'), id = r.dataset.open, L = list(), i = L.findIndex(it => it.id === id), was = i === selIndex(L);
@@ -876,10 +883,10 @@ export function createStudio({win, host}) {
     M.onpointermove = mapHover;M.onpointerleave = () => $('tip').classList.remove('on');M.onpointerup = M.onpointercancel = () => { mapDrag = false;M.classList.remove('drag'); };
     M.onkeydown = e => { const d = {ArrowDown:120, ArrowUp:-120, PageDown:500, PageUp:-500}[e.key];if (d) { e.preventDefault();e.stopPropagation();pinned = false;sc.scrollTop += d; } };
     const G = $('meas');
-    G.onpointerdown = e => { e.preventDefault();widthDrag = e.clientX - CW;G.setPointerCapture?.(e.pointerId);G.classList.add('drag'); };G.onpointermove = e => { if (widthDrag !== null) setCW(e.clientX - widthDrag); };
+    G.onpointerdown = e => { e.preventDefault();widthDrag = lefty ? e.clientX + CW : e.clientX - CW;G.setPointerCapture?.(e.pointerId);G.classList.add('drag'); };G.onpointermove = e => { if (widthDrag !== null) setCW(lefty ? widthDrag - e.clientX : e.clientX - widthDrag); };
     G.onpointerup = G.onpointercancel = () => { if (widthDrag === null) return;widthDrag = null;G.classList.remove('drag');map(); };
     G.ondblclick = () => { cwUser = 0;keep('kornu.text-width.v1', 0);reflow(fit0);map();view(); };
-    G.onkeydown = e => { const d = {ArrowLeft:-20, ArrowRight:20}[e.key];if (d) { e.preventDefault();e.stopPropagation();setCW(CW + d);map(); } };
+    G.onkeydown = e => { const d = {ArrowLeft:-20, ArrowRight:20}[e.key];if (d) { e.preventDefault();e.stopPropagation();setCW(CW + (lefty ? -d : d));map(); } };
     $('keys').innerHTML = tools(null, 'Type to write a note');
     for (const h of ['popHost', 'keys']) { $(h).onmousedown = e => e.preventDefault();$(h).onclick = e => { const b = e.target.closest('[data-m]');if (b) doMark(b.dataset.m); }; }
     sc.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse' || tGoal !== 1 || e.buttons || ed) return;const p = pt(e), m = hit(p[0], p[1]);sc.style.cursor = m ? 'pointer' : '';if (!e.target.closest('.note')) setHot(m ? m.id : menu?.id || null); });

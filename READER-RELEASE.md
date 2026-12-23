@@ -1,12 +1,19 @@
 # Reader integration
 
-The article reader uses the Library's navigation frame, header geometry, and neutral appearance. Inter is the shared typeface for headings, reading text, notes, navigation, controls, definitions, settings, and the privacy page. It uses the bundled variable font with a preload; the app no longer requests external fonts. Code blocks retain monospace formatting. The default appearance is dark; Settings contains the persistent appearance switch. The shared sidebar retains Library, Notebook, Inbox, and profile access; actual article headings appear below its navigation. Notes and marks remain on the right, becoming a dismissible modal pane on narrow screens. Focus mode deliberately hides the sidebar and notes.
+The interface is one sliding surface. The sidebar, the list, and the article page sit side by side; opening a reading slides the same page into full view, and Escape slides it back. `public/studio.js` draws the interface and handles input, `public/studio.css` styles it, and `public/app.js` owns the library, saving, syncing, backups, and capture. They meet at the `host` object in `app.js`.
 
-The existing account storage, snapshot store, cloud payloads, article import, and annotation IDs/offsets remain the source of truth. Empty notes stay drafts until text is entered. A highlight opened for a note stays a highlight in saved data until the note has content. Invalid anchors remain in storage but are not painted onto unrelated text.
+Sections: **Inbox** holds readings you have not kept, opened, or marked. **Reading now** holds started or kept readings. **Library** holds everything outside Trash. **Notebook** collects every mark and note. Archive and Trash are listed below them. Each view has an address (`#/inbox`, `#/now`, `#/library`, `#/marks`, `#/archive`, `#/trash`, `#/reader/<id>`), and `#/clip?url=…` still receives articles from the clipper.
 
-Article scrolling is contained within the reading sheet. Character-based positions preserve the visible passage when the notes pane, focus view, or text size changes. Heading and saved-passage jumps offer a Previous position action. Notebook keeps its search and scroll context while opening a reading.
+Click a sentence, or step with the arrow keys, then press 1, 2, or 3 to highlight, 4 to underline, or type to write a note in the margin. Dragging selects any words. Click an empty part of the margin to write about that paragraph, or beside the title to write about the whole reading. Command-Z undoes mark and note changes.
 
-Library navigation is immediate, without staged entrance animations or waiting for images. Returning restores its search, collection, scroll position, and originating reading button. Saved text already cached by profile loading, search, or row hover/focus appears on the first reader render. Uncached text loads inside the same reader frame. Late snapshot responses cannot replace a newer destination; image completion preserves an active note editor.
+## Saved data
+
+There is no data migration. Paragraph and character offsets are unchanged, and earlier versions of the app can read everything this one writes. Two optional fields are new:
+
+- `color` on a mark: `y`, `r`, `g`, or `b`. A mark without one is a yellow highlight, or blue ink for underlines and notes. A highlight with a note is stored as `kind: "note"` with its highlight colour.
+- `keptAt` on a reading: when it was kept from the Inbox.
+
+A mark whose quote no longer matches the saved text is not painted onto other words. It stays in the margin and in the Notebook with its original quote. Empty notes are never stored, and Escape restores the note as it was.
 
 ## Inline definitions
 
@@ -14,21 +21,11 @@ Select a single word and choose Define, or click a one-word highlight and choose
 
 Free Dictionary API receives only the selected word through an explicit request without cookies or a referrer. Results are cached in memory for the page visit. The bubble credits Wiktionary and the returned license. Empty results, connection failures with retry, cancelled requests, and late responses have distinct handling. The privacy page describes the new request.
 
-The feature is verified with 34 automated tests and a native Safari lookup against the real provider, including a narrow window. Physical phone selection and software-keyboard behavior remain untested.
-
-## Verification
-
-- `npm run build`: 28 passing tests, including article extraction, clipper behavior, real imported heading/formatting fixtures, existing note identity, empty drafts, highlight conversion, delete/undo, settings, narrow modal behavior, offline queueing, sign-out isolation, and direct links without a local cache.
-- Native Safari: imported a real public NN/g article, navigated its actual headings, saved and reopened a passage note after reload, found it in Notebook search, and checked outline and notes behavior in a narrow window.
-- Dependency audit repair updated DOMPurify and ws within existing version ranges; audit reported zero vulnerabilities.
-
-The Safari walkthrough used the local preview account adapter. Live Supabase authentication and cross-device synchronization were not exercised with a production account. Physical phone touch selection and software-keyboard behavior still require a device check.
-
 ## Local preview and rollback
 
 `npm run design:preview` serves a browser-only preview at `http://127.0.0.1:4187`. Its account adapter is outside `public/` and is not included in the deployed site. `PORT` can select another port. Normal development and production keep the existing Supabase configuration.
 
-There is no data migration. Reverting the reader integration returns the prior workspace UI while retaining existing reading and annotation data. The experimental reading lab remains in its separate checkout.
+There is no data migration. Reverting returns the prior interface while retaining existing reading and annotation data. The experimental reading lab remains in its separate checkout.
 
 
 ## Library and recovery release — 5 December 2026
@@ -37,7 +34,7 @@ The article-focused web app now includes consistent notebook appearance, full-te
 
 ### Try locally
 
-Run `npm run design:preview`, then open `http://127.0.0.1:4187`. Search for words inside a sample article, open the matching passage, and use **Reading options** to archive, trash, and restore it. In the account menu, export a backup and import it through **Restore backup**; identical versions should be skipped. Edit a note after importing an older backup to see a separate changed version in the preview. Open `http://127.0.0.1:4187/?scenarios=1` to show the optional preview scenarios, which simulate a profile outage and a concurrent edit without accessing real accounts.
+Run `npm run design:preview`, then open `http://127.0.0.1:4187`. Search for words inside a sample article, open the matching passage, and use the **…** menu to archive or trash it, and restore it from Trash. In the account menu, export a backup and import it through **Restore backup**; identical versions should be skipped. Edit a note after importing an older backup to see a separate changed version in the preview. Open `http://127.0.0.1:4187/?scenarios=1` to show the optional preview scenarios, which simulate a profile outage and a concurrent edit without accessing real accounts.
 
 ### Existing production database cutover
 

@@ -11,45 +11,45 @@ export function markFitsParagraph(mark, paragraphs) {
     mark.start >= 0 && mark.end > mark.start && mark.end <= text.length && text.slice(mark.start,mark.end) === mark.quote;
 }
 
-export function captureReaderPosition(scroller) {
-  if (!scroller) return null;
-  const scrollTop = scroller.scrollTop;
-  if (scrollTop < 1) return {scrollTop:0};
-  const edge = scroller.getBoundingClientRect().top + 20;
-  const block = [...scroller.querySelectorAll('[data-paragraph] .article-paragraph')].find(element => element.getBoundingClientRect().bottom > edge);
-  if (!block) return {scrollTop};
-  const index = Number(block.closest('[data-paragraph]').dataset.paragraph);
-  const walker = scroller.ownerDocument.createTreeWalker(block,4);
-  let node, offset = 0;
-  while ((node = walker.nextNode())) {
-    if (!node.length) continue;
-    const range = scroller.ownerDocument.createRange();
-    range.selectNodeContents(node);
-    if (range.getBoundingClientRect().bottom <= edge) { offset += node.length;continue; }
-    let low = 0, high = node.length - 1;
-    while (low < high) {
-      const mid = Math.floor((low + high)/2);
-      range.setStart(node,mid);range.setEnd(node,mid + 1);
-      if (range.getBoundingClientRect().bottom > edge) high = mid;else low = mid + 1;
-    }
-    range.setStart(node,low);range.setEnd(node,low + 1);
-    return {index,offset:offset + low,top:range.getBoundingClientRect().top - scroller.getBoundingClientRect().top,scrollTop};
-  }
-  return {scrollTop};
+// A note keeps the look it was given: a highlight colour, or ink under the words ('b').
+// Marks saved before colours existed have none: highlights are yellow, underlines and notes are blue ink.
+export function markStyle(mark) {
+  return mark.kind === 'highlight' || (mark.kind === 'note' && ['y','r','g'].includes(mark.color)) ? 'hl' : 'ul';
 }
 
-export function restoreReaderPosition(scroller, position) {
-  if (!scroller || !position) return;
-  const block = Number.isInteger(position.index) && scroller.querySelector(`[data-paragraph="${position.index}"] .article-paragraph`);
-  if (!block || !Number.isInteger(position.offset)) { scroller.scrollTo({top:position.scrollTop || 0,behavior:'instant'});return; }
-  const walker = scroller.ownerDocument.createTreeWalker(block,4);
-  let node, offset = position.offset;
-  while ((node = walker.nextNode())) {
-    if (offset >= node.length) { offset -= node.length;continue; }
-    const range = scroller.ownerDocument.createRange();
-    range.setStart(node,offset);range.setEnd(node,offset + 1);
-    scroller.scrollBy({top:range.getBoundingClientRect().top - scroller.getBoundingClientRect().top - position.top,behavior:'instant'});
-    return;
+// A plain note on a whole paragraph sits beside it without underlining every line.
+export function wholeParagraphNote(mark, paragraphs) {
+  const text = paragraphs?.[mark.paragraphIndex];
+  return mark.kind === 'note' && !mark.color && mark.start === 0 && typeof text === 'string' && mark.end >= text.length;
+}
+
+const segmenter = typeof Intl === 'object' && Intl.Segmenter ? new Intl.Segmenter(undefined,{granularity:'sentence'}) : null;
+export function sentencesOf(text) {
+  const parts = segmenter ? [...segmenter.segment(text)].map(part => [part.index,part.segment]) :
+    [...text.matchAll(/[^.?!]+[.?!]*/g)].map(match => [match.index,match[0]]);
+  const out = [];
+  for (const [index,part] of parts) {
+    const a = index + part.search(/\S/), b = index + part.trimEnd().length;
+    if (b <= index) continue;
+    const last = out.at(-1);
+    // Keep "Dr. Smith" and "J. Alvarez" in one sentence.
+    if (last && /(?:^|[\s(])(?:\p{Lu}|Mr|Mrs|Ms|Dr|Prof|St|vs|No|e\.g|i\.e)\.$/u.test(text.slice(last.a,last.b))) last.b = b;
+    else out.push({a,b});
   }
-  scroller.scrollTo({top:position.scrollTop || 0,behavior:'instant'});
+  return out;
+}
+
+// Neighbouring paragraphs drawn as one piece of the progress strip, so long articles stay legible.
+export function textChunks({paragraphs = [], blocks = []}, limit) {
+  if (paragraphs.length <= limit) return paragraphs.map((_,index) => ({from:index,to:index}));
+  const headings = new Set(blocks.filter(block => block.kind === 'heading').map(block => block.index));
+  const total = paragraphs.reduce((sum,text) => sum + text.length,0), size = total / (limit * .6), out = [];
+  let length = 0;
+  paragraphs.forEach((text,index) => {
+    const last = out.at(-1), room = out.length < limit;
+    if (!last || (room && (length >= size || (headings.has(index) && length >= size * .5)))) { out.push({from:index,to:index});length = 0; }
+    else last.to = index;
+    length += text.length;
+  });
+  return out;
 }

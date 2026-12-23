@@ -4,32 +4,20 @@
     <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' blob: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#e9e5dc">
+    <meta name="theme-color" content="#f4f3f0">
     <meta name="description" content="Kornu is a quiet place to collect, read, and mark the writing worth keeping.">
-    <title>Kornu — your reading space</title>
+    <title>Kornu</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/style.css">
-    <link rel="stylesheet" href="/workspace.css">
-    <link rel="stylesheet" href="/components.css">
-    <link rel="stylesheet" href="/editorial.css">
-    <link rel="stylesheet" href="/reader.css">
-    <link rel="stylesheet" href="/appearance.css">
-    <link rel="stylesheet" href="/command.css">
-    <link rel="stylesheet" href="/spread.css">
+    <link rel="preload" href="/fonts/Newsreader.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="/studio.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <div id="app"></div>
     <input type="file" id="backup-file" accept="application/json,.json" hidden>
-    <div id="selection-menu" class="selection-menu" hidden></div>
     <section id="word-definition" class="definition-bubble" role="dialog" aria-modal="false" aria-labelledby="definition-word" hidden></section>
     <div id="modal-root"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <dialog id="reader-settings" class="reader-dialog" aria-labelledby="settings-title">
-      <form method="dialog" class="settings-head"><h2 id="settings-title">Settings</h2><button type="submit" aria-label="Close settings">×</button></form>
-      <section aria-labelledby="appearance-title"><h3 id="appearance-title">Appearance</h3><div class="settings-row"><div><span id="dark-mode-label">Dark mode</span><p>Use a dark appearance for reading.</p></div><button id="appearance-dark" type="button" role="switch" aria-checked="true" aria-labelledby="dark-mode-label"><span aria-hidden="true"></span></button></div></section>
-    </dialog>
-    <dialog id="reader-contents" class="reader-dialog" aria-labelledby="contents-title"><form method="dialog" class="settings-head"><h2 id="contents-title">In this reading</h2><button type="submit" aria-label="Close contents">×</button></form><nav aria-label="Article sections"></nav></dialog>
   </body>
 </html>

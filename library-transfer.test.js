@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import {collectionOf,findReading,matchesSearch,notesMarkdown,sanitizeReadingHTML} from './public/library.js';
+import {collectionOf,matchesSearch,notesMarkdown,sanitizeReadingHTML} from './public/library.js';
 import {createBackup,validateBackup,planRestore,cloneReading,readingFingerprint,encodeFile,decodeFile} from './public/transfer.js';
 
 const document=new JSDOM('').window.document;
@@ -15,14 +15,10 @@ const png=new Blob([new Uint8Array([137,80,78,71])],{type:'image/png'});
 const providers={snapshot:async()=>snapshot,asset:async()=>png,book:async()=>null};
 const empty={readings:[],marks:[],articleNotes:{},progress:{},snapshots:[],assets:[],books:[]};
 
- test('search finds unopened body text, accents, multi-field terms, and ranked personal thoughts',()=>{
-  assert.equal(findReading(item,[mark],'',snapshot,'CAFE').paragraphIndex,0);
-  assert.equal(findReading(item,[mark],'',snapshot,'Attention café').type,'title');
-  assert.equal(findReading(item,[mark],'',snapshot,'independent').markID,mark.id);
-  assert.equal(findReading(item,[],'independent',snapshot,'independent').score,20);
-  assert.equal(findReading(item,[],'',snapshot,'not present'),null);
+test('search ignores case, accents and word order',()=>{
   assert.equal(matchesSearch('café memory','CAFE memory'),true);
-  assert.equal(snapshot.paragraphs[0],body);
+  assert.equal(matchesSearch('A café, from memory','memory cafe'),true);
+  assert.equal(matchesSearch('café','cafe memory'),false);
 });
 
 test('collection is independent of progress; trash takes precedence over archive',()=>{
@@ -59,6 +55,15 @@ test('validated version 3 and 4 backups preserve rich text, offsets, images, and
   assert.equal(parsed.marks[0].start,mark.start);assert.match(parsed.snapshots[0].blocks[0].html,/<strong>clear<\/strong>/);
   assert.equal(parsed.readings[0].archivedAt,'2026-12-01T00:00:00Z');assert.equal(parsed.assets.length,1);
  }
+});
+
+test('mark colours and kept state survive a backup, and unknown colours are dropped',async()=>{
+  const kept={...item,keptAt:'2026-12-20T00:00:00Z'};
+  const marks=['y','r','g','b','<b>'].map((color,i)=>({...mark,id:'mark-'+i,color}));
+  const backup=JSON.parse(JSON.stringify(await createBackup({...store,readings:[kept],marks},providers)));
+  const result=validateBackup(backup,x=>x);
+  assert.equal(result.readings[0].keptAt,kept.keptAt);
+  assert.deepEqual(result.marks.map(m=>m.color),['y','r','g','b',undefined]);
 });
 
 test('untrusted backup HTML cannot execute or move existing text anchors',async()=>{

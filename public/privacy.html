@@ -3,60 +3,76 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#fffcfa">
+    <meta name="theme-color" content="#f4f3f0">
     <meta name="description" content="How Kornu handles your account, saved readings, and browser clipper data.">
     <title>Privacy — Kornu</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml">
     <link rel="preload" href="/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="/style.css">
+    <link rel="preload" href="/fonts/Newsreader.ttf" as="font" type="font/ttf" crossorigin>
+    <link rel="stylesheet" href="/studio.css">
+    <link rel="stylesheet" href="/privacy.css">
+    <script src="/privacy.js"></script>
   </head>
-  <body class="policy-page">
-    <div class="policy-wrap">
-      <header class="policy-header">
-        <a href="/" aria-label="Kornu home"><img src="/wordmark.svg" alt="Kornu"></a>
-        <span>Your reading space</span>
-      </header>
-      <main class="policy-content">
+  <body class="policy">
+    <header class="pdesk">
+      <a class="phome" href="/" aria-label="Kornu home"><span class="wordmark"></span></a>
+      <div>
         <h1>Privacy at Kornu</h1>
-        <p class="policy-intro">Kornu lets you save articles, read them, and keep your own notes. This page explains what happens to the information you choose to put there.</p>
-        <p class="policy-updated">Updated 5 December 2026</p>
-
-        <section>
+        <p>Kornu lets you save articles, read them, and keep your own notes. This page explains what happens to the information you choose to put there.</p>
+        <small>Updated 5 December 2026</small>
+      </div>
+      <nav aria-label="On this page">
+        <div class="strip" aria-hidden="true"></div>
+        <ol>
+          <li><a href="#what-we-handle">What we handle</a></li>
+          <li><a href="#how-we-use-it">How we use it</a></li>
+          <li><a href="#services-involved">Services involved</a></li>
+          <li><a href="#how-long-it-stays">How long it stays</a></li>
+          <li><a href="#control-and-deletion">Control and deletion</a></li>
+          <li><a href="#questions-and-changes">Questions and changes</a></li>
+        </ol>
+      </nav>
+    </header>
+    <main class="ppage">
+      <div class="ptext">
+        <section id="what-we-handle">
           <h2>What we handle</h2>
-          <p>When you sign in with Google, Kornu receives your account identifier, email address, and basic profile information needed to identify your library. Google handles your sign-in credentials; Kornu does not receive your Google password.</p>
+          <p>When you sign in with Google, Kornu receives your account identifier, email address, and basic profile information needed to identify your library. <mark data-mark="y">Google handles your sign-in credentials; Kornu does not receive your Google password.</mark></p>
           <p>When you save a reading, Kornu handles its original URL, extracted article text and supported images. We store the highlights, notes, and reading progress you add. Your browser may keep local copies so your library can load and retry a save if syncing pauses.</p>
           <p>The Kornu Clipper reads the current tab's URL and title when you open it. When you choose to save, it sends the URL to Kornu. It stores your chosen Kornu site address in Chrome's extension storage. If you choose a different site address, Chrome may ask you to allow the extension to read that site's save status.</p>
         </section>
 
-        <section>
+        <section id="how-we-use-it">
           <h2>How we use it</h2>
-          <p>We use this information to create your account, capture the readings you choose, show your library and annotations, and keep them with your profile. Kornu does not use your saved content for advertising or sell it.</p>
+          <p>We use this information to create your account, capture the readings you choose, show your library and annotations, and keep them with your profile. <mark data-mark="y">Kornu does not use your saved content for advertising or sell it.</mark></p>
           <p>Capturing an article requires Kornu's server to request the original article and supported image URLs. Some publishers block these requests, so a reading may need review or remain a link to the original page.</p>
         </section>
 
-        <section>
+        <section id="services-involved">
           <h2>Services involved</h2>
           <p>Google provides sign-in. Supabase provides account, database, and private file storage. Netlify hosts the web app and processes article capture requests. These services process information needed to operate Kornu under their own service terms and privacy practices. A source website receives a request when Kornu tries to capture its article or images.</p>
-          <p>When you choose Define, your browser sends the selected word to <a href="https://dictionaryapi.dev/" target="_blank" rel="noopener noreferrer">Free Dictionary API</a> to retrieve an English definition. This request omits cookies and the page referrer. Kornu does not send the surrounding article, your notes, or your account details. Definitions are cached in memory for the current page visit.</p>
+          <p>When you choose Define, your browser sends the selected word to <a href="https://dictionaryapi.dev/" target="_blank" rel="noopener noreferrer">Free Dictionary API</a> to retrieve an English definition. This request omits cookies and the page referrer. <mark data-mark="y">Kornu does not send the surrounding article, your notes, or your account details.</mark> Definitions are cached in memory for the current page visit.</p>
         </section>
 
-        <section>
+        <section id="how-long-it-stays">
           <h2>How long it stays</h2>
           <p>Your account and saved content stay in Kornu while your account is active, unless you ask us to remove them. Browser copies remain until you clear Kornu's site data. Hosting and storage providers may retain operational records according to their own policies.</p>
         </section>
 
-        <section>
+        <section id="control-and-deletion">
           <h2>Control and deletion</h2>
-          <p>You can export a backup from Kornu’s profile menu and restore it into the profile you are signed into. Exported files contain your readings, notes, and saved images or books, so keep them somewhere you trust. Restoring preserves existing work and can create separate versions. You can also export quotations and notes as Markdown. Moving a reading to Archive or Trash keeps it in your account; Trash does not permanently delete it and has no automatic expiry in this release. Signing out does not automatically erase cached readings from that browser; clearing Kornu's site data removes those local copies. Removing the extension does not delete your Kornu account or saved readings.</p>
+          <p>You can export a backup from Kornu’s profile menu and restore it into the profile you are signed into. Exported files contain your readings, notes, and saved images or books, so keep them somewhere you trust. Restoring preserves existing work and can create separate versions. You can also export quotations and notes as Markdown.</p>
+          <p>Moving a reading to Archive or Trash keeps it in your account; Trash does not permanently delete it and has no automatic expiry in this release.</p>
+          <p><mark data-mark="r">Signing out does not automatically erase cached readings from that browser; clearing Kornu's site data removes those local copies.</mark> Removing the extension does not delete your Kornu account or saved readings.</p>
           <p>To request deletion of your account and stored readings, contact us at <a href="mailto:reyhantamang@gmail.com">reyhantamang@gmail.com</a>. We will confirm the request and remove associated saved files in private storage as part of the deletion.</p>
         </section>
 
-        <section>
+        <section id="questions-and-changes">
           <h2>Questions and changes</h2>
           <p>For privacy questions, contact <a href="mailto:reyhantamang@gmail.com">reyhantamang@gmail.com</a>. If Kornu's data handling changes, we will update this page and its date.</p>
         </section>
-      </main>
-      <footer class="policy-footer"><a href="/">Back to Kornu</a><span>Keep what stays with you.</span></footer>
-    </div>
+        <footer><a class="kb" href="/">Back to Kornu</a><span>Keep what stays with you.</span></footer>
+      </div>
+    </main>
   </body>
 </html>

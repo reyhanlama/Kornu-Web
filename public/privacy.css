@@ -1,0 +1,26 @@
+/* The privacy page: the contents on the desk, the policy as a page to read beside them.
+   Colours, type and the reading strip come from studio.css. */
+html:has(.policy),.policy{height:auto;overflow:visible}
+html:has(.policy){scroll-behavior:smooth}
+.policy{display:grid;grid-template-columns:minmax(360px,38fr) 62fr;min-height:100dvh}
+.policy a:focus-visible{outline:2px solid var(--text);outline-offset:3px;border-radius:4px}
+.pdesk{position:sticky;top:0;align-self:start;display:flex;flex-direction:column;justify-content:space-between;gap:36px;height:100dvh;padding:32px clamp(28px,4.4vw,72px);overflow:auto;scrollbar-width:none}.pdesk::-webkit-scrollbar{display:none}
+.phome{width:max-content;color:inherit}
+.pdesk h1{max-width:9ch;margin:0 0 20px;font:400 clamp(42px,4.8vw,76px)/1.02 var(--serif);letter-spacing:-.032em}
+.pdesk p{max-width:42ch;margin:0 0 14px;font-size:16px;line-height:1.55;color:var(--soft);text-wrap:pretty}.pdesk small{font-size:13.5px;color:var(--mute)}
+.pdesk nav{max-width:360px}.pdesk ol{margin:0 0 0 -10px;padding:0;list-style:none}
+.pdesk li a{display:flex;align-items:center;width:max-content;min-height:32px;padding:0 10px;border-radius:9px;color:var(--mute);text-decoration:none;transition:background .12s,color .12s}
+.pdesk li a:hover{color:var(--text)}.pdesk li a[aria-current]{color:var(--text);font-weight:600;background:var(--hover)}
+.pdesk .strip{margin:0 0 16px}.pdesk .strip:empty{display:none}.pdesk .strip i u{width:0;transition:none}
+.ppage{padding:clamp(72px,13vh,132px) clamp(28px,5vw,84px) 72px;background:var(--page);box-shadow:-1px 0 0 rgba(var(--shade),.06),-18px 0 40px -24px rgba(var(--shade),.18)}
+.ptext{max-width:640px}
+.ptext section{scroll-margin-top:clamp(40px,8vh,80px)}.ptext section+section{margin-top:56px}
+.ptext h2{margin:0 0 16px;font:500 clamp(26px,2.3vw,32px)/1.15 var(--serif);letter-spacing:-.018em}
+.ptext p{margin:0 0 1.05em;font:400 clamp(18px,1.4vw,20px)/1.6 var(--serif);color:var(--body);text-wrap:pretty}
+.ptext p a{color:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px;overflow-wrap:anywhere}.ptext p a:hover{text-decoration-thickness:2px}
+.ptext mark{padding:.1em 0;border-radius:2px;color:inherit;background:linear-gradient(var(--c),var(--c)) 0 50%/100% 100% no-repeat;transition:background-size .7s cubic-bezier(.3,.7,.2,1) .15s}
+.ptext mark[data-mark=y]{--c:var(--hy)}.ptext mark[data-mark=r]{--c:var(--hr)}.ptext mark.wait{background-size:0 100%}
+.ptext footer{display:flex;align-items:center;flex-wrap:wrap;gap:14px 18px;margin-top:64px;padding-top:28px;border-top:1px solid var(--line);color:var(--mute)}.ptext footer .kb{height:44px;text-decoration:none}
+@media(max-width:860px){.policy{display:block}.pdesk{position:static;height:auto;gap:44px;padding:26px 24px 32px;overflow:visible}.pdesk .strip{display:none}.pdesk li a{min-height:44px;font-size:16px}.pdesk li a[aria-current]{font-weight:400;color:var(--mute);background:none}.ppage{padding:44px 24px 48px;box-shadow:0 -1px 0 rgba(var(--shade),.06)}.ptext section{scroll-margin-top:24px}}
+@media(prefers-reduced-motion:reduce){html:has(.policy){scroll-behavior:auto}}
+@media print{.policy{display:block;background:none}.pdesk{position:static;height:auto;padding:0 0 24px}.pdesk nav,.ptext footer{display:none}.ppage{padding:0;box-shadow:none}.ptext mark.wait{background-size:100% 100%}}

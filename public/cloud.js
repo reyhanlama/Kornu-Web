@@ -46,14 +46,25 @@ export const cloud = {
     const { error } = await requireClient().auth.signOut({ scope: 'local' });
     if (error) throw error;
   },
-  async readings() {
+  async readings(ids = null) {
     const rows = [];
     for (let start = 0;; start += 500) {
-      const { data, error } = await requireClient().from('kornu_readings')
-        .select('*').order('updated_at', { ascending: true }).order('reading_id').range(start, start + 499);
+      let ask = requireClient().from('kornu_readings').select('*');
+      if (ids) ask = ask.in('reading_id', ids);
+      const { data, error } = await ask.order('updated_at', { ascending: true }).order('reading_id').range(start, start + 499);
       if (error) throw error;
       rows.push(...data);
       if (data.length < 500) return rows;
+    }
+  },
+  // Small enough to ask often: which readings have changed, not what is in them.
+  async revisions() {
+    const rows = [];
+    for (let start = 0;; start += 1000) {
+      const { data, error } = await requireClient().from('kornu_readings').select('reading_id,revision').order('reading_id').range(start, start + 999);
+      if (error) throw error;
+      rows.push(...data);
+      if (data.length < 1000) return rows;
     }
   },
   async saveReading(userID, readingID, payload, expectedRevision = null) {

@@ -10,6 +10,7 @@ import * as library from './public/library.js';
 import * as transfer from './public/transfer.js';
 import {createStudio} from './public/studio.js';
 import {mergeInk,inkOn} from './public/ink.js';
+import {mergeReading,same} from './public/merge.js';
 import {landingView,bindLanding} from './public/landing.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
@@ -44,19 +45,19 @@ async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,
   const uploads=[];let rejectSave=false;let authCallback;
   const snapshots=new Map(),assets=new Map(),books=new Map();
   const remote=structuredClone(remoteRows || [{reading_id:item.id,revision:1,data:{item,marks:savedMarks,progress:0,articleNote:''}}]);
-  w.__deps={...library,...transfer,createStudio,mergeInk,inkOn,landingView,bindLanding,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
+  w.__deps={...library,...transfer,createStudio,mergeInk,inkOn,mergeReading,same,landingView,bindLanding,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
     putSnapshot:async(id,value)=>snapshots.set(id,value),getSnapshot:async id=>snapshotLookup(id,snapshots),
     putAsset:async(key,blob)=>assets.set(key,blob),getAsset:async key=>assetLookup(key,assets),putBook:async(key,blob)=>books.set(key,blob),getBook:async key=>books.get(key),
     stageRestoreFiles:async(entries,prefix)=>{await stageRestoreHook();for(const entry of entries){if(entry.snapshot)snapshots.set(prefix+'snapshot:'+entry.item.id,entry.snapshot);for(const asset of entry.assets)assets.set(prefix+'asset:'+asset.key,asset.blob);if(entry.book)books.set(prefix+'book:'+entry.item.id,entry.book.blob);}},
     discardRestoreFiles:async()=>{},
     cloud:{configured:true,session:async()=>({user}),onAuthChange:callback=>{authCallback=callback;},
-      readings:async()=>structuredClone(remote),
+      readings:async ids=>structuredClone(ids ? remote.filter(row=>ids.includes(row.reading_id)) : remote),revisions:async()=>remote.map(({reading_id,revision})=>({reading_id,revision})),
       ink:async(since,ids)=>{if(inkRows instanceof Error)throw inkRows;return structuredClone(inkRows).filter(row=>!ids || ids.includes(row.id));},watchInk:(id,change,state)=>{inkWatch={id,change,state,on:true};return()=>{inkWatch.on=false;};},
       saveReading:async(...args)=>{if(rejectSave)throw new Error('Offline');uploads.push(args);const [,id,data,expected]=args;const at=remote.findIndex(row=>row.reading_id===id),prior=remote[at];if(prior && (prior.revision || 1)!==expected)return {status:'conflict',revision:prior.revision || 1,data:prior.data};const row={reading_id:id,data,revision:(prior?.revision || 0)+1};if(at<0)remote.push(row);else remote[at]=row;return {status:'saved',revision:row.revision};},uploadAsset:async()=>{},
       downloadAsset:async()=>null,signOut:async()=>{},signIn:async()=>{}}
   };
   const names=Object.keys(w.__deps);
-  w.eval('const {'+names.join(',')+'}=window.__deps;\n'+source.replace(/^import .*;\n/gm,'')+`\nwindow.__app={flushCloudSync,switchAccount,render,store:()=>store,studio:()=>studio,moveReading,indexLibrary,prepareRestore,confirmRestore,backup,refreshProfile,archiveCurrent,exportNotes,revisions:()=>revisions,pending:()=>dirtyReadings};`);
+  w.eval('const {'+names.join(',')+'}=window.__deps;\n'+source.replace(/^import .*;\n/gm,'')+`\nwindow.__app={flushCloudSync,switchAccount,render,store:()=>store,studio:()=>studio,moveReading,indexLibrary,prepareRestore,confirmRestore,backup,checkRemote,refreshProfile,archiveCurrent,exportNotes,revisions:()=>revisions,pending:()=>dirtyReadings};`);
   await tick();await tick();
   const click=selector=>{const target=w.document.querySelector(selector);assert.ok(target,'Missing control '+selector);target.click();assert.deepEqual(errors,[]);};
   const field=()=>w.document.querySelector('#notes textarea');
@@ -478,4 +479,25 @@ test('arriving handwriting does not interrupt a note, and never carries over to 
 test('the reader works when handwriting cannot be loaded',async t=>{
   const a=await app(t,{inkRows:new Error('No such table')});
   assert.equal(a.doc.querySelector('#nprior-note').textContent,mark.note);assert.deepEqual(a.errors,[]);
+});
+
+const ipadMark={id:'from-ipad',readingID:item.id,paragraphIndex:0,start:0,end:7,quote:item.paragraphs[0].slice(0,7),kind:'highlight',color:'g',note:'',createdAt:'2026-12-24T10:00:00Z'};
+test('changes from two devices are combined, without a second copy of the article',async t=>{
+ const a=await app(t);a.click('#nprior-note');a.type('Local thought.');
+ a.remote[0]={reading_id:item.id,revision:2,data:{item,marks:[mark,ipadMark],progress:30,articleNote:'From the iPad'}};
+ await a.w.__app.flushCloudSync();await tick();await a.w.__app.flushCloudSync();
+ assert.equal(a.w.__app.store().readings.length,1);assert.equal(a.field().value,'Local thought.','typing continues');
+ const saved=a.remote[0].data;assert.equal(saved.marks.find(m=>m.id===mark.id).note,'Local thought.');assert.deepEqual(saved.marks.find(m=>m.id===ipadMark.id),ipadMark);
+ assert.equal(saved.articleNote,'From the iPad');assert.equal(a.w.__app.pending().size,0);
+});
+test('a change made offline is still combined after the page is reloaded',async t=>{
+ const base={item,marks:[mark],progress:0,articleNote:''},local={readings:[item],marks:[{...mark,note:'Offline thought.'}],articleNotes:{},progress:{},_sync:{pending:[item.id],revisions:{[item.id]:1},bases:{[item.id]:base}}};
+ const a=await app(t,{storage:{['kornu.web.v1.account.'+user.id]:JSON.stringify(local)},remoteRows:[{reading_id:item.id,revision:2,data:{item,marks:[mark,ipadMark],progress:0,articleNote:''}}]});
+ await a.w.__app.flushCloudSync();await tick();await a.w.__app.flushCloudSync();
+ assert.equal(a.w.__app.store().readings.length,1);assert.deepEqual(a.remote[0].data.marks.map(m=>m.id).sort(),['from-ipad','prior-note']);
+ assert.equal(a.remote[0].data.marks.find(m=>m.id===mark.id).note,'Offline thought.');
+});
+test('a highlight made on the iPad appears without reloading',async t=>{
+ const a=await app(t);a.remote[0]={reading_id:item.id,revision:2,data:{item,marks:[mark,ipadMark],progress:0,articleNote:''}};
+ await a.w.__app.checkRemote();assert.ok(a.doc.querySelector('#under [data-mark="from-ipad"]'));assert.equal(a.w.__app.revisions().get(item.id),2);assert.deepEqual(a.errors,[]);
 });

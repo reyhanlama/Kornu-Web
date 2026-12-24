@@ -2,6 +2,7 @@
 // This module draws and handles input. app.js owns the library, saving and syncing, and is reached through `host`.
 import {sentencesOf, textChunks, markFitsParagraph, markStyle, wholeParagraphNote, readingOutline} from './reader-model.js';
 import {dictionaryWord} from './dictionary.js';
+import {outline,centreline,inkBox,marginPlace,locateInk,onWords} from './ink.js';
 import {matchesSearch,normalizeSearch,searchTerms} from './library.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -324,7 +325,7 @@ export function createStudio({win, host}) {
   function spot(p, offset, end) {
     let nodes = textNodes.get(p);
     if (!nodes) {
-      nodes = [];const walker = doc.createTreeWalker(P[p], 4);let n = 0;
+      nodes = [];const walker = doc.createTreeWalker(pEl(p), 4);let n = 0;
       while (walker.nextNode()) { nodes.push({node:walker.currentNode, at:n});n += walker.currentNode.length; }
       textNodes.set(p, nodes);
     }
@@ -332,7 +333,7 @@ export function createStudio({win, host}) {
     return hit && [hit.node, clamp(offset - hit.at, 0, hit.node.length)];
   }
   function rangeOf(s) {
-    if (!P[s.p]) return null;const a = spot(s.p, s.a), b = spot(s.p, s.b, true);if (!a || !b) return null;
+    if (!pEl(s.p)) return null;const a = spot(s.p, s.a), b = spot(s.p, s.b, true);if (!a || !b) return null;
     const r = doc.createRange();r.setStart(...a);r.setEnd(...b);return r;
   }
   function rects(s) {
@@ -358,6 +359,32 @@ export function createStudio({win, host}) {
   const rng = id => { let s = 7;for (const c of String(id)) s = (s * 31 + c.charCodeAt(0)) % 2147483647;return () => { s = (s * 16807) % 2147483647;return s / 2147483647 - .5; }; };
   const underline = (m, R) => { const r = rng(m.id);return R.map(q => { const y = q.y + q.h * .88;return `M${r1(q.x - 1)} ${r1(y + r() * 2)}C${r1(q.x + q.w * .3)} ${r1(y - 1 + r() * 3)} ${r1(q.x + q.w * .65)} ${r1(y + 1 + r() * 3)} ${r1(q.x + q.w + 2)} ${r1(y + r() * 2)}`; }).join(''); };
 
+  /* ---------- handwriting from the iPad ---------- */
+  const INK = {b:'var(--ib)', r:'var(--ir)', k:'var(--ik)'}, shapes = new WeakMap();
+  const shape = s => { if (!shapes.has(s)) shapes.set(s, outline(s.p));return shapes.get(s); };
+  /* a stroke that arrives while you watch is drawn on, and stays in step when the page is laid out again */
+  function strokeSVG(s, d, p, key) {
+    const age = s.born ? Date.now() - s.born : Infinity;
+    if (reduce || age > s.time) return `<path fill="${INK[s.c] || INK.k}" d="${d}"/>`;
+    const wide = Math.max(...p.filter((v, i) => i % 3 === 2)) + 3;
+    return `<mask id="${key}" maskUnits="userSpaceOnUse" x="-5000" y="-5000" width="10000" height="100000"><path class="pen" pathLength="1" d="${centreline(p)}" stroke-width="${r1(wide)}" style="animation-duration:${Math.round(s.time)}ms;animation-delay:${Math.round(-age)}ms"/></mask><path fill="${INK[s.c] || INK.k}" mask="url(#${key})" d="${d}"/>`;
+  }
+  /* where a piece of ink belongs on this page */
+  function inkSpot(g) {
+    const at = locateInk(g.anchor, paras(), pEl('@')?.textContent || '');let el, p = at.p;
+    if (p === null) {   /* beside an image, a table or a rule */
+      el = art.children[(art.querySelector(':scope > .notice') ? 2 : 1) + g.anchor.block];
+      let up = el;while (up && !up.dataset.p) up = up.previousElementSibling;
+      p = up ? up.dataset.p : '@';
+    } else el = pEl(p) || P.findLast((e, i) => e && i <= p) || P.find(Boolean);
+    if (el?.dataset.p && at.p !== null) p = el.dataset.p;
+    let lines = [];
+    if (at.a !== null) for (let back = 0; back < 4 && !lines.length; back++) lines = rects({p, a:Math.max(0, at.a - back), b:at.b});
+    const k = el && lines.length && /Inter|sans-serif|mono/.test(win.getComputedStyle(el).fontFamily.split(',')[0]) ? .8 : .735;   // how far down its box a font's baseline sits
+    lines.forEach(l => { l.base = l.y + l.h * k; });
+    return {p, el, lines, chars:at.a === null ? 0 : at.b - at.a};
+  }
+
   function layout(live) {
     if (!openId) return;
     sheet.style.width = (nar ? CW : MX + MW) + 'px';art.style.width = CW + 'px';art.style.setProperty('--fs', fs + 'px');
@@ -382,6 +409,20 @@ export function createStudio({win, host}) {
       const p = m.article ? '@' : P[m.paragraphIndex] ? m.paragraphIndex : P.findLastIndex(Boolean);
       blocks.push({m, el, p, lost, h:el.offsetHeight});
     }
+    const words = [];
+    if (P.length) for (const g of host.ink(openId).sort((a, b) => a.anchor.block - b.anchor.block || a.anchor.offset - b.anchor.offset)) {
+      const spot = inkSpot(g);
+      if (g.anchor.place === 'text' && spot.lines.length) { words.push({g, ...spot});continue; }
+      const box = inkBox(g.strokes), put = nar ? {scale:Math.min(fs / 20, CW / box.w), x:0} : marginPlace(box, {size:fs, width:MW, near:lefty ? -56 : MX, left:lefty}, g.anchor.leftHand);
+      let el = $('i' + g.id);if (!el) { N.insertAdjacentHTML('beforeend', `<svg id="i${esc(g.id)}" class="ink" role="img"></svg>`);el = N.lastElementChild; }
+      const drawing = g.strokes.some(s => s.born && Date.now() - s.born < s.time), key = g.at + (drawing ? '+' : '');
+      if (el.dataset.at !== key) { el.innerHTML = g.strokes.map((s, i) => strokeSVG(s, shape(s), s.p, `k${esc(g.id)}-${i}`)).join('');el.dataset.at = key; }
+      el.setAttribute('aria-label', `Handwriting beside “${(g.anchor.quote || '').slice(0, 60).trim()}”`);
+      el.setAttribute('viewBox', [box.x0, box.y0, box.w, box.h].map(r1).join(' '));el.style.width = r1(box.w * put.scale) + 'px';el.style.height = r1(box.h * put.scale) + 'px';
+      const line = spot.lines[0];
+      blocks.push({m:{id:'ink:' + g.id}, ink:true, el, p:spot.p, h:box.h * put.scale, w:box.w * put.scale, x:put.x,
+        top:line ? line.base + (box.y0 - (g.anchor.base ?? 20)) * put.scale : (spot.el?.offsetTop || 0) + box.y0 * put.scale});
+    }
     const kept = new Set(blocks.map(b => b.el));[...N.children].forEach(c => { if (!kept.has(c)) c.remove(); });
     /* 2. a narrow window has no margin, so notes open a gap under their paragraph */
     const room = {};if (nar) blocks.forEach(b => { room[b.p] = (room[b.p] || 0) + b.h + 14; });
@@ -394,12 +435,22 @@ export function createStudio({win, host}) {
       if (style === 'hl') U += `<g data-mark="${esc(m.id)}" class="${hot === m.id ? 'hot' : ''}">${R.map((q, i) => `<path class="${f}"${an} style="animation-delay:${i * .14}s" d="M${r1(q.x - 3)} ${r1(q.y + q.h * .52 + .8)}L${r1(q.x + q.w + 3)} ${r1(q.y + q.h * .52 - .6)}" stroke="${HLS[hlColour(m)][0]}" stroke-width="${r1(w * 1.28)}"/>`).join('')}</g>`;
       else if (style === 'ul') O += `<path data-mark="${esc(m.id)}" class="s${f}"${an} d="${underline(m, R)}" stroke="var(--ib)" stroke-width="${hot === m.id ? 2.8 : 2.1}"/>`;
     }
+    for (const {g, p, el, lines, chars} of words) {
+      const box = inkBox(g.strokes), wide = lines.reduce((sum, l) => sum + l.w, 0);
+      const scale = p === '@' ? (chars > 2 ? clamp(wide / box.w, .6, 1.8) : 1) : fs / 20 * ({H2:1.32 / 1.4, H3:1.12 / 1.15}[el.tagName] || 1);
+      O += `<g class="ink">${onWords(g.strokes, lines, scale, g.anchor.base ?? 20).map(([s, at], i) => strokeSVG(s, outline(at), at, `w${esc(g.id)}-${i}`)).join('')}</g>`;
+    }
     $('under').innerHTML = U;$('over').innerHTML = O;
     /* 4. place it; nothing in the margin may sit on top of anything else */
     if (nar) { const y = {};blocks.forEach(b => { const el = pEl(b.p);y[b.p] = y[b.p] ?? (el ? el.offsetTop + el.offsetHeight + 14 : 0);b.x = 0;b.fin = y[b.p];y[b.p] += b.h + 14; }); }
     else {
-      blocks.forEach(b => { const r = geo.get(b.m.id)?.r?.[0], el = pEl(b.p);b.x = noteX();b.top = b.m.article ? (art.querySelector('h1')?.offsetTop || 0) + 10 : r ? r.y + r.h * .12 : el ? el.offsetTop + 3 : 0; });
-      let floor = -1e6;blocks.sort((a, b) => a.top - b.top).forEach(b => { b.fin = Math.max(b.top, floor);floor = b.fin + b.h + 14; });
+      blocks.forEach(b => { if (b.ink) return;const r = geo.get(b.m.id)?.r?.[0], el = pEl(b.p);b.x = noteX();b.top = b.m.article ? (art.querySelector('h1')?.offsetTop || 0) + 10 : r ? r.y + r.h * .12 : el ? el.offsetTop + 3 : 0; });
+      /* typed notes keep clear of everything; pieces of ink that nearly touch were written that way */
+      const done = [];blocks.sort((a, b) => a.top - b.top).forEach(b => {
+        b.fin = b.top;const w = b.ink ? b.w : nW();
+        for (const o of done) { const ink = b.ink && o.ink;if (b.x < o.x + o.wide && o.x < b.x + w && b.fin < o.end + (ink ? -6 : 14) && b.fin + b.h > o.fin) b.fin = o.end + (ink ? 8 : 14); }
+        done.push({x:b.x, wide:w, fin:b.fin, end:b.fin + b.h, ink:b.ink});done.sort((p, q) => p.fin - q.fin);
+      });
     }
     for (const b of blocks) {
       const born = !b.el.style.transform;if (born) b.el.style.transition = 'none';   /* a new note starts in place, or the browser scrolls to chase its caret */
@@ -952,6 +1003,8 @@ export function createStudio({win, host}) {
     editing: () => ed ? ed.m.readingID : null,
     reading: () => tGoal ? openId : null,
     finishEdit, undo,
+    /* handwriting arrived. A note being typed is not interrupted */
+    inked(ids) { if (!on || !routed) return;if (ed) { if (ids.has(openId)) layout();stale = true; } else update(); },
     /* a sync conflict moved your version of the open reading to a new id */
     relocate(from, to) { if (!on || openId !== from) return;ed = null;undoS = [];const at = sc.scrollTop;openId = to;S.sel[S.section] = {id:to, i:0};if (places[from]) places[to] = {...places[from]};host.ensure(to);artKey = '';pinned = false;paint(false);sc.scrollTop = at;setHash(true); },
     imagesReady(id) { if (!on || openId !== id) return;art.querySelectorAll('figure[data-asset]').forEach(f => { const url = host.assetURL(f.dataset.asset), gap = f.querySelector('.nopic');if (!gap) return;if (url) { const img = doc.createElement('img');img.src = url;img.alt = f.querySelector('figcaption')?.textContent || '';gap.replaceWith(img); }else gap.textContent = 'This image could not be saved.'; }); }

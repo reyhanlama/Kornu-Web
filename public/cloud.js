@@ -46,14 +46,25 @@ export const cloud = {
     const { error } = await requireClient().auth.signOut({ scope: 'local' });
     if (error) throw error;
   },
-  async readings() {
+  async readings(ids = null) {
     const rows = [];
     for (let start = 0;; start += 500) {
-      const { data, error } = await requireClient().from('kornu_readings')
-        .select('*').order('updated_at', { ascending: true }).order('reading_id').range(start, start + 499);
+      let ask = requireClient().from('kornu_readings').select('*');
+      if (ids) ask = ask.in('reading_id', ids);
+      const { data, error } = await ask.order('updated_at', { ascending: true }).order('reading_id').range(start, start + 499);
       if (error) throw error;
       rows.push(...data);
       if (data.length < 500) return rows;
+    }
+  },
+  // Small enough to ask often: which readings have changed, not what is in them.
+  async revisions() {
+    const rows = [];
+    for (let start = 0;; start += 1000) {
+      const { data, error } = await requireClient().from('kornu_readings').select('reading_id,revision').order('reading_id').range(start, start + 999);
+      if (error) throw error;
+      rows.push(...data);
+      if (data.length < 1000) return rows;
     }
   },
   async saveReading(userID, readingID, payload, expectedRevision = null) {
@@ -65,6 +76,25 @@ export const cloud = {
       throw error;
     }
     return data;
+  },
+  // Handwriting from the iPad. The web only reads it. `since` asks for what changed after a moment.
+  async ink(since = '', ids = null) {
+    const rows = [];
+    for (let start = 0;; start += 200) {
+      let ask = requireClient().from('kornu_ink').select('id,reading_id,edited_at,deleted,anchor,strokes,updated_at');
+      if (since) ask = ask.gte('updated_at', since);
+      if (ids) ask = ask.in('id', ids);
+      const { data, error } = await ask.order('updated_at').order('id').range(start, start + 199);
+      if (error) throw error;
+      rows.push(...data);
+      if (data.length < 200) return rows;
+    }
+  },
+  // Calls back with the id of each piece of handwriting as it is saved, and with whether the live connection is up.
+  watchInk(userID, onChange, onState) {
+    const channel = requireClient().channel('kornu-ink').on('postgres_changes', { event:'*', schema:'public', table:'kornu_ink', filter:`user_id=eq.${userID}` },
+      change => { if (change.new?.id) onChange(change.new.id); }).subscribe(state => onState(state === 'SUBSCRIBED'));
+    return () => { client.removeChannel(channel); };
   },
   async uploadAsset(userID, assetKey, blob) {
     const { error } = await requireClient().storage.from('kornu-assets').upload(assetPath(userID, assetKey), blob, {

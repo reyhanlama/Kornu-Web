@@ -6,6 +6,8 @@ import {dictionaryWord,lookupDefinition} from './dictionary.js';
 import {notesMarkdown,sanitizeReadingHTML} from './library.js';
 import {createBackup,validateBackup,planRestore,cloneReading,readingFingerprint,decodeFile,MAX_BACKUP_BYTES} from './transfer.js';
 import {createStudio} from './studio.js';
+import {mergeInk,inkOn} from './ink.js';
+import {mergeReading,same} from './merge.js';
 
 // The library, saving and syncing live here. studio.js draws the interface and reaches this file through `host`.
 let appearance = 'light';
@@ -93,6 +95,10 @@ let toastAction = null;
 let progressTimer;
 let progressID = null;
 let studio = null;
+let ink = new Map(), inkSince = 0, inkLoaded = false, inkLive = false, stopInk = null, inkTimer;
+const inkIDs = new Set();
+const bases = new Map();   // each reading as the account last had it, so changes from two devices can be combined
+let checking = false;
 const loadingSnapshots = new Set();
 const snapshotErrors = new Map();
 const assetURLs = new Map();
@@ -111,7 +117,9 @@ const compactItem = (item) => {
   const { blocks, paragraphs, images, ...metadata } = item;
   return metadata;
 };
-const compactStore = () => ({ readings:store.readings.map(compactItem), marks:store.marks, articleNotes:store.articleNotes, progress:store.progress, _sync:{pending:[...dirtyReadings],revisions:Object.fromEntries(revisions)} });
+const compactStore = () => ({ readings:store.readings.map(compactItem), marks:store.marks, articleNotes:store.articleNotes, progress:store.progress, _sync:{pending:[...dirtyReadings],revisions:Object.fromEntries(revisions),bases:Object.fromEntries([...dirtyReadings].filter(id => bases.has(id)).map(id => [id,bases.get(id)]))} });
+const inStore = id => { const item = store.readings.find(entry => entry.id === id);return item && {item:compactItem(item),marks:store.marks.filter(mark => mark.readingID === id),progress:store.progress[id] || 0,articleNote:store.articleNotes[id] || ''}; };
+const keepBase = (id, {item,marks,progress,articleNote}) => bases.set(id,structuredClone({item,marks:marks || [],progress:progress || 0,articleNote:articleNote || ''}));
 const persistStore = () => {
   try { localStorage.setItem(activeStoreKey, JSON.stringify(compactStore())); localSaveFailed=false;return true; }
   catch { localSaveFailed=true;setCloudStatus('Couldn’t save on this device');notify('Couldn’t save on this device. Keep this tab open and export a backup.');return false; }
@@ -201,7 +209,7 @@ function scheduleCloudSync(delay = 1400, announce = true) {
 
 async function flushCloudSync() {
   if (!account || syncing) return;
-  syncing=true;
+  syncing=true;let resend=false;
   const userID=account.id,generation=accountGeneration,guard=accountGuard(generation);
   try {
     for (const readingID of [...dirtyReadings]) {
@@ -225,9 +233,9 @@ async function flushCloudSync() {
         await cloud.uploadBook(userID,readingID,file);guard();uploadedAssets.add(readingID+':book');persistUploaded();
       }
       const result=await cloud.saveReading(userID,readingID,payload,revisions.get(readingID) ?? null);guard();
-      if(result?.status==='conflict') {await preserveConflict(readingID,result,generation);guard();continue;}
+      if(result?.status==='conflict') {if(combine(readingID,result,snapshot)){resend=true;continue;}await preserveConflict(readingID,result,generation);guard();continue;}
       if(result?.status!=='saved' || !Number.isSafeInteger(result.revision))throw new Error('The profile did not confirm this save. Your changes stay on this device.');
-      revisions.set(readingID,result.revision);
+      revisions.set(readingID,result.revision);keepBase(readingID,payload);
       if((changeVersions.get(readingID) || 0)===version) {
         dirtyReadings.delete(readingID);
         if(clipPendingSync?.id===readingID){document.documentElement.dataset.kornuClipState=clipPendingSync.state;clipPendingSync=null;}
@@ -236,7 +244,7 @@ async function flushCloudSync() {
     }
     guard();retryDelay=2000;
     if(!localSaveFailed)setCloudStatus(dirtyReadings.size ? 'Saved on this device · waiting to sync' : 'Saved to your profile');
-    if(dirtyReadings.size && ![...dirtyReadings].every(id=>store.readings.find(item=>item.id===id)?.status==='preparing'))scheduleCloudSync(1400,false);
+    if(dirtyReadings.size && ![...dirtyReadings].every(id=>store.readings.find(item=>item.id===id)?.status==='preparing'))scheduleCloudSync(resend ? 0 : 1400,false);
   } catch(error) {
     if(generation===accountGeneration) {
       if(!localSaveFailed)setCloudStatus('Saved on this device · sync paused');
@@ -249,6 +257,34 @@ async function flushCloudSync() {
     if(generation!==accountGeneration && dirtyReadings.size)scheduleCloudSync(0);
   }
 }
+
+/* Takes in what another device changed and keeps what was changed here. False when only a person can decide. */
+function combine(id,result,snapshot) {
+  const remote=result.data;
+  if(remote?.item?.id!==id || !same(remote.snapshot,snapshot))return false;
+  const merged=mergeReading(bases.get(id),inStore(id),remote);
+  if(!merged)return false;
+  store.readings[store.readings.findIndex(item=>item.id===id)]=merged.item;
+  store.marks=store.marks.filter(mark=>mark.readingID!==id).concat(merged.marks);
+  store.progress[id]=merged.progress;store.articleNotes[id]=merged.articleNote;
+  revisions.set(id,result.revision);keepBase(id,remote);mutationVersion++;
+  if(same(inStore(id),bases.get(id)))dirtyReadings.delete(id);
+  persistStore();persistPending();render();
+  return true;
+}
+/* Picks up highlights and notes made on another device while this page is in view. */
+async function checkRemote() {
+  if(!account || checking || refreshing || syncing || profileLoading || transferBusy || document.visibilityState!=='visible')return;
+  checking=true;const generation=accountGeneration;
+  try {
+    const rows=await cloud.revisions();
+    if(generation!==accountGeneration)return;
+    const ids=rows.filter(row=>row.revision>(revisions.get(row.reading_id) || 0) && !dirtyReadings.has(row.reading_id) && row.reading_id!==studio.editing()).map(row=>row.reading_id);
+    if(ids.length)await loadProfile(account.id,generation,true,ids);
+  } catch { /* The next look, or the next save, reports a lasting problem. */ }
+  finally {checking=false;}
+}
+setInterval(checkRemote,5000);
 
 async function savedAsset(key) {
   const userID=account?.id,guard=accountGuard(),cacheKey=assetCacheKey(key);
@@ -263,15 +299,17 @@ async function savedBook(id) {
   return file;
 }
 
-async function loadProfile(userID,generation,background=false) {
+async function loadProfile(userID,generation,background=false,ids=null) {
   if(!background)setCloudStatus('Loading your profile…');
   const guard=accountGuard(generation);
   try {
-    const rows=await cloud.readings();guard();
+    const rows=await cloud.readings(ids);guard();
     for(const row of rows) {
       const data=row.data;
       if(!data?.item || data.item.id!==row.reading_id)continue;
       if(dirtyReadings.has(row.reading_id) || (background && row.reading_id===studio.editing()))continue;
+      // Fetched before this device's own last save finished.
+      if(row.revision<revisions.get(row.reading_id))continue;
       if(data.snapshot){await putSnapshot(`account:${userID}:snapshot:${row.reading_id}`,data.snapshot);guard();searchSnapshots.set(row.reading_id,data.snapshot);}
       // An edit can arrive while the snapshot is written. Never replace that edit.
       if(dirtyReadings.has(row.reading_id))continue;
@@ -280,6 +318,7 @@ async function loadProfile(userID,generation,background=false) {
       store.marks=store.marks.filter(mark=>mark.readingID!==row.reading_id).concat(data.marks || []);
       store.progress[row.reading_id]=data.progress || 0;store.articleNotes[row.reading_id]=data.articleNote || '';
       if(Number.isSafeInteger(row.revision))revisions.set(row.reading_id,row.revision);
+      keepBase(row.reading_id,data);
       for(const key of [...(data.snapshot?.blocks || []).map(block=>block.assetKey),data.item.coverAssetKey].filter(Boolean))uploadedAssets.add(key);
       if(data.item.kind==='book')uploadedAssets.add(row.reading_id+':book');
     }
@@ -291,8 +330,30 @@ async function loadProfile(userID,generation,background=false) {
   }
 }
 
+/* Handwriting is read from the account and kept in memory. If it cannot be read, everything else still works. */
+async function loadInk(ids=null) {
+  if(!account)return;
+  const generation=accountGeneration;
+  try {
+    const rows=await cloud.ink(ids || !inkSince ? '' : new Date(inkSince-10000).toISOString(),ids);
+    if(generation!==accountGeneration)return;
+    if(!ids)for(const row of rows)inkSince=Math.max(inkSince,Date.parse(row.updated_at) || 0);
+    const changed=mergeInk(ink,rows,inkLoaded,Date.now());
+    if(!ids)inkLoaded=true;
+    if(changed.size)studio.inked(changed);
+  } catch(error) { console.warn('Handwriting could not be loaded.',error); }
+}
+function watchInk() {
+  stopInk?.();const generation=accountGeneration,here=callback=>value=>{if(generation===accountGeneration)callback(value);};
+  stopInk=cloud.watchInk(account.id,here(id=>{inkIDs.add(id);clearTimeout(inkTimer);inkTimer=setTimeout(()=>{const ids=[...inkIDs];inkIDs.clear();loadInk(ids);},40);}),
+    here(up=>{inkLive=up;if(up)loadInk();}));
+}
+// Without the live connection, look again every few seconds while the page is in view.
+setInterval(()=>{if(account && !inkLive && document.visibilityState==='visible')loadInk();},8000);
+
 async function refreshProfile() {
   if(!account || refreshing || document.visibilityState==='hidden' || transferBusy)return;
+  loadInk();
   refreshing=true;
   try {await flushCloudSync();if(account)await loadProfile(account.id,accountGeneration,true);}
   finally {refreshing=false;}
@@ -302,7 +363,9 @@ function switchAccount(user) {
   if (authReady && account?.id === user?.id) return profileLoadPromise;
   const hadAccount = Boolean(account);
   flushProgress();studio.finishEdit();studio.unmount();
+  $('#app').innerHTML = '';   // nothing of one account stays on screen for the next
   const generation = ++accountGeneration;
+  stopInk?.();stopInk = null;clearTimeout(inkTimer);inkIDs.clear();ink = new Map();inkSince = 0;inkLoaded = inkLive = false;
   clearTimeout(syncTimer);
   for (const url of assetURLs.values()) URL.revokeObjectURL(url);
   assetURLs.clear();
@@ -317,6 +380,8 @@ function switchAccount(user) {
   changeVersions.clear();
   revisions=new Map(Object.entries(store._sync?.revisions || {}));
   for(const id of store._sync?.pending || [])dirtyReadings.add(id);
+  bases.clear();
+  if(user)for(const {id} of store.readings){const base=dirtyReadings.has(id) ? store._sync?.bases?.[id] : inStore(id);if(base)keepBase(id,base);}
   localSaveFailed=false;retryDelay=2000;pendingRestore=null;hideToast();
   searchSnapshots.clear();indexingIDs.clear();indexingErrors.clear();snapshotErrors.clear();loadingSnapshots.clear();mutationVersion++;
   cloudStatus = user ? 'Loading your profile…' : 'Saved in this browser';
@@ -324,6 +389,7 @@ function switchAccount(user) {
   // A link to a reading survives signing in, but never carries over to another account.
   if (hadAccount) history.replaceState(null, '', location.pathname + location.search);
   render();
+  if (user) { loadInk();watchInk(); }
   profileLoadPromise = user ? loadProfile(user.id, generation).then(() => { if (clipReady) importPendingClip(); }) : Promise.resolve();
   return profileLoadPromise;
 }
@@ -708,7 +774,7 @@ async function preserveConflict(id,result,generation) {
     if(remote.snapshot){await putSnapshot(`account:${account.id}:snapshot:${id}`,remote.snapshot);guard();searchSnapshots.set(id,remote.snapshot);}
     if((changeVersions.get(id) || 0)===editVersion){
       const at=store.readings.findIndex(item=>item.id===id);store.readings[at]=remote.item;
-      store.marks=store.marks.filter(mark=>mark.readingID!==id).concat(remote.marks || []);
+      keepBase(id,remote);store.marks=store.marks.filter(mark=>mark.readingID!==id).concat(remote.marks || []);
       store.progress[id]=remote.progress || 0;store.articleNotes[id]=remote.articleNote || '';dirtyReadings.delete(id);
       revisions.set(id,result.revision);
     }
@@ -784,7 +850,8 @@ studio = createStudio({win:window, host:{
   readings:() => store.readings.filter(item => item.kind !== 'book'),
   text:textFor, minutes, marksFor,
   marks:() => store.marks,
-  marked:() => new Set(store.marks.map(mark => mark.readingID)),
+  ink:id => inkOn(ink,id),
+  marked:() => new Set([...store.marks.map(mark => mark.readingID),...[...ink.keys()].filter(id => inkOn(ink,id).length)]),
   articleNote:id => store.articleNotes[id] || '',
   progress:id => store.progress[id] || 0,
   profile:() => ({id:account?.id || 'guest',name:profileName(),initials:profileInitials()}),

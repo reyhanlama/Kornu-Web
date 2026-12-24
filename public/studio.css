@@ -240,3 +240,5 @@ body:not(.solo) #shelfB{display:none}
 @media(pointer:coarse){.roomy .add{width:46px;height:46px}}
 .fold .seek{display:contents}.fold .seek .find{flex:0 1 36px}.fold #side{gap:0}.fold .nav,.fold #nav{min-width:0}.fold .add{flex:0 1 32px;width:32px;height:32px;margin:0 4px;border-radius:9px}.fold .add .i{width:18px;height:18px}
 #cmd.adding #cl{height:auto;min-height:0}
+/* handwriting from the iPad */
+.ink{pointer-events:none;overflow:visible}.pen{fill:none;stroke:#fff;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1 2;animation:dash .3s linear both}

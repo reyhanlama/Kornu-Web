@@ -6,6 +6,7 @@ import {dictionaryWord,lookupDefinition} from './dictionary.js';
 import {notesMarkdown,sanitizeReadingHTML} from './library.js';
 import {createBackup,validateBackup,planRestore,cloneReading,readingFingerprint,decodeFile,MAX_BACKUP_BYTES} from './transfer.js';
 import {createStudio} from './studio.js';
+import {mergeInk,inkOn} from './ink.js';
 
 // The library, saving and syncing live here. studio.js draws the interface and reaches this file through `host`.
 let appearance = 'light';
@@ -93,6 +94,8 @@ let toastAction = null;
 let progressTimer;
 let progressID = null;
 let studio = null;
+let ink = new Map(), inkSince = 0, inkLoaded = false, inkLive = false, stopInk = null, inkTimer;
+const inkIDs = new Set();
 const loadingSnapshots = new Set();
 const snapshotErrors = new Map();
 const assetURLs = new Map();
@@ -291,8 +294,30 @@ async function loadProfile(userID,generation,background=false) {
   }
 }
 
+/* Handwriting is read from the account and kept in memory. If it cannot be read, everything else still works. */
+async function loadInk(ids=null) {
+  if(!account)return;
+  const generation=accountGeneration;
+  try {
+    const rows=await cloud.ink(ids || !inkSince ? '' : new Date(inkSince-10000).toISOString(),ids);
+    if(generation!==accountGeneration)return;
+    if(!ids)for(const row of rows)inkSince=Math.max(inkSince,Date.parse(row.updated_at) || 0);
+    const changed=mergeInk(ink,rows,inkLoaded,Date.now());
+    if(!ids)inkLoaded=true;
+    if(changed.size)studio.inked(changed);
+  } catch(error) { console.warn('Handwriting could not be loaded.',error); }
+}
+function watchInk() {
+  stopInk?.();const generation=accountGeneration,here=callback=>value=>{if(generation===accountGeneration)callback(value);};
+  stopInk=cloud.watchInk(account.id,here(id=>{inkIDs.add(id);clearTimeout(inkTimer);inkTimer=setTimeout(()=>{const ids=[...inkIDs];inkIDs.clear();loadInk(ids);},40);}),
+    here(up=>{inkLive=up;if(up)loadInk();}));
+}
+// Without the live connection, look again every few seconds while the page is in view.
+setInterval(()=>{if(account && !inkLive && document.visibilityState==='visible')loadInk();},8000);
+
 async function refreshProfile() {
   if(!account || refreshing || document.visibilityState==='hidden' || transferBusy)return;
+  loadInk();
   refreshing=true;
   try {await flushCloudSync();if(account)await loadProfile(account.id,accountGeneration,true);}
   finally {refreshing=false;}
@@ -302,7 +327,9 @@ function switchAccount(user) {
   if (authReady && account?.id === user?.id) return profileLoadPromise;
   const hadAccount = Boolean(account);
   flushProgress();studio.finishEdit();studio.unmount();
+  $('#app').innerHTML = '';   // nothing of one account stays on screen for the next
   const generation = ++accountGeneration;
+  stopInk?.();stopInk = null;clearTimeout(inkTimer);inkIDs.clear();ink = new Map();inkSince = 0;inkLoaded = inkLive = false;
   clearTimeout(syncTimer);
   for (const url of assetURLs.values()) URL.revokeObjectURL(url);
   assetURLs.clear();
@@ -324,6 +351,7 @@ function switchAccount(user) {
   // A link to a reading survives signing in, but never carries over to another account.
   if (hadAccount) history.replaceState(null, '', location.pathname + location.search);
   render();
+  if (user) { loadInk();watchInk(); }
   profileLoadPromise = user ? loadProfile(user.id, generation).then(() => { if (clipReady) importPendingClip(); }) : Promise.resolve();
   return profileLoadPromise;
 }
@@ -784,7 +812,8 @@ studio = createStudio({win:window, host:{
   readings:() => store.readings.filter(item => item.kind !== 'book'),
   text:textFor, minutes, marksFor,
   marks:() => store.marks,
-  marked:() => new Set(store.marks.map(mark => mark.readingID)),
+  ink:id => inkOn(ink,id),
+  marked:() => new Set([...store.marks.map(mark => mark.readingID),...[...ink.keys()].filter(id => inkOn(ink,id).length)]),
   articleNote:id => store.articleNotes[id] || '',
   progress:id => store.progress[id] || 0,
   profile:() => ({id:account?.id || 'guest',name:profileName(),initials:profileInitials()}),

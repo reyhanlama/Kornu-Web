@@ -9,6 +9,7 @@ import {dictionaryWord} from './public/dictionary.js';
 import * as library from './public/library.js';
 import * as transfer from './public/transfer.js';
 import {createStudio} from './public/studio.js';
+import {mergeInk,inkOn} from './public/ink.js';
 import {landingView,bindLanding} from './public/landing.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
@@ -21,12 +22,12 @@ const mark = {id:'prior-note',readingID:item.id,paragraphIndex:index,start:2,end
 const user = {id:'test-account-a',email:'test@example.org',user_metadata:{full_name:'Test Reader'}};
 const tick = () => new Promise(resolve => setTimeout(resolve,20));
 
-async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,remoteRows=null,stageRestoreHook=async()=>{},snapshotLookup=async(id,entries)=>entries.get(id),assetLookup=async(key,entries)=>entries.get(key),dictionaryLookup=async word=>({word,phonetic:'/test/',meanings:[{partOfSpeech:'noun',definition:'A dictionary meaning.',example:'A useful example.'}]})}={}) {
+async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,remoteRows=null,inkRows=[],stageRestoreHook=async()=>{},snapshotLookup=async(id,entries)=>entries.get(id),assetLookup=async(key,entries)=>entries.get(key),dictionaryLookup=async word=>({word,phonetic:'/test/',meanings:[{partOfSpeech:'noun',definition:'A dictionary meaning.',example:'A useful example.'}]})}={}) {
   const errors=[];
   const dom = new JSDOM(html,{url:'http://localhost/'+hash,runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window;
   w.structuredClone=structuredClone;w.Blob=Blob;
-  const downloads=[];w.URL.createObjectURL=blob=>{downloads.push(blob);return "blob:test";};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=function(){};
+  let inkWatch=null;const downloads=[];w.URL.createObjectURL=blob=>{downloads.push(blob);return "blob:test";};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=function(){};
   t.after(()=>w.close());
   w.addEventListener('error',event=>{ errors.push(event.error);event.preventDefault(); });
   w.matchMedia=query=>({matches:query.includes('reduced-motion'),addEventListener(){},removeEventListener(){}});
@@ -43,13 +44,14 @@ async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,
   const uploads=[];let rejectSave=false;let authCallback;
   const snapshots=new Map(),assets=new Map(),books=new Map();
   const remote=structuredClone(remoteRows || [{reading_id:item.id,revision:1,data:{item,marks:savedMarks,progress:0,articleNote:''}}]);
-  w.__deps={...library,...transfer,createStudio,landingView,bindLanding,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
+  w.__deps={...library,...transfer,createStudio,mergeInk,inkOn,landingView,bindLanding,icon,dictionaryWord,lookupDefinition:dictionaryLookup,
     putSnapshot:async(id,value)=>snapshots.set(id,value),getSnapshot:async id=>snapshotLookup(id,snapshots),
     putAsset:async(key,blob)=>assets.set(key,blob),getAsset:async key=>assetLookup(key,assets),putBook:async(key,blob)=>books.set(key,blob),getBook:async key=>books.get(key),
     stageRestoreFiles:async(entries,prefix)=>{await stageRestoreHook();for(const entry of entries){if(entry.snapshot)snapshots.set(prefix+'snapshot:'+entry.item.id,entry.snapshot);for(const asset of entry.assets)assets.set(prefix+'asset:'+asset.key,asset.blob);if(entry.book)books.set(prefix+'book:'+entry.item.id,entry.book.blob);}},
     discardRestoreFiles:async()=>{},
     cloud:{configured:true,session:async()=>({user}),onAuthChange:callback=>{authCallback=callback;},
       readings:async()=>structuredClone(remote),
+      ink:async(since,ids)=>{if(inkRows instanceof Error)throw inkRows;return structuredClone(inkRows).filter(row=>!ids || ids.includes(row.id));},watchInk:(id,change,state)=>{inkWatch={id,change,state,on:true};return()=>{inkWatch.on=false;};},
       saveReading:async(...args)=>{if(rejectSave)throw new Error('Offline');uploads.push(args);const [,id,data,expected]=args;const at=remote.findIndex(row=>row.reading_id===id),prior=remote[at];if(prior && (prior.revision || 1)!==expected)return {status:'conflict',revision:prior.revision || 1,data:prior.data};const row={reading_id:id,data,revision:(prior?.revision || 0)+1};if(at<0)remote.push(row);else remote[at]=row;return {status:'saved',revision:row.revision};},uploadAsset:async()=>{},
       downloadAsset:async()=>null,signOut:async()=>{},signIn:async()=>{}}
   };
@@ -62,7 +64,7 @@ async function app(t, {hash='#/reader/article-1',savedMarks=[mark],storage=null,
   const key=(key,options={},target=w.document.activeElement)=>{target.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...options}));assert.deepEqual(errors,[]);};
   const select=async(p,start,end)=>{const el=w.document.querySelector(`#art [data-p="${p}"]`),range=w.document.createRange(),node=el.firstChild;range.setStart(node,start);range.setEnd(node,end);w.getSelection().removeAllRanges();w.getSelection().addRange(range);el.dispatchEvent(new w.MouseEvent('mouseup',{bubbles:true}));await tick();};
   assert.deepEqual(errors,[]);
-  return {w,doc:w.document,click,type,key,select,field,uploads,errors,snapshots,assets,books,remote,downloads,recoverCloud:()=>{rejectSave=false;},failCloud:()=>{rejectSave=true;},auth:next=>authCallback(next)};
+  return {w,doc:w.document,click,type,key,select,field,uploads,errors,snapshots,assets,books,remote,downloads,recoverCloud:()=>{rejectSave=false;},failCloud:()=>{rejectSave=true;},auth:next=>authCallback(next),inkWatch:()=>inkWatch};
 }
 
 test('outline uses real imported heading indices without mutating paragraph anchors',()=>{
@@ -445,4 +447,35 @@ test('signing out shows a page to mark, and marking it saves nothing',async t=>{
   line.dispatchEvent(new a.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   assert.equal(line.dataset.mark,undefined);
   assert.equal(JSON.stringify(a.w.localStorage),saved);
+});
+
+const inkRow=(id,extra={})=>({id,reading_id:item.id,edited_at:1000,deleted:false,updated_at:'2026-12-24T10:00:00Z',strokes:[{c:'b',p:[4,6,2,30,20,2.4,60,8,2]}],
+  anchor:{block:0,paragraph:index,offset:2,end:16,base:21,quote:item.paragraphs[index].slice(2,40),place:'margin',leftHand:false,createdAt:1},...extra});
+test('handwriting from the iPad appears beside its words, and new writing arrives while the page is open',async t=>{
+  const rows=[inkRow('aa'),inkRow('bb',{anchor:{...inkRow('x').anchor,place:'text'}})];
+  const a=await app(t,{inkRows:rows,savedMarks:[]});
+  assert.ok(a.doc.querySelector('#notes #iaa path[fill="var(--ib)"]'),'margin ink');
+  assert.equal(a.doc.querySelectorAll('#over .ink path').length,1,'ink on the words');
+  assert.match(a.doc.querySelector('#iaa').getAttribute('aria-label'),/clear sentence/);
+  assert.equal(a.inkWatch().id,user.id);
+  assert.equal(a.w.__app.studio().reading(),item.id);
+  assert.match(a.doc.querySelector('[data-s="inbox"]').getAttribute('aria-label'),/, 0$/,'an article with handwriting is one you are reading');
+  rows.push(inkRow('cc',{strokes:[{c:'r',p:[0,0,2,10,10,2]}]}));a.inkWatch().change('cc');await new Promise(done=>setTimeout(done,90));
+  assert.ok(a.doc.querySelector('#icc path[fill="var(--ir)"]'));
+  rows[0]={...rows[0],deleted:true,edited_at:2000};a.inkWatch().change('aa');await new Promise(done=>setTimeout(done,90));
+  assert.equal(a.doc.querySelector('#iaa'),null,'erased on the iPad');
+  assert.ok(a.uploads.every(([,,data])=>!('ink' in data)));assert.deepEqual(a.errors,[]);
+});
+test('arriving handwriting does not interrupt a note, and never carries over to another account',async t=>{
+  const rows=[],a=await app(t,{inkRows:rows});
+  a.click('#nprior-note');a.type('Half a thought');const field=a.field();
+  rows.push(inkRow('aa'));a.inkWatch().change('aa');await new Promise(done=>setTimeout(done,90));
+  assert.equal(a.field(),field);assert.equal(field.value,'Half a thought');assert.ok(a.doc.querySelector('#iaa'));
+  const first=a.inkWatch();rows.length=0;a.auth({...user,id:'test-account-b'});await tick();await tick();
+  assert.equal(first.on,false);assert.equal(a.doc.querySelector('.ink'),null);
+  first.change('aa');await new Promise(done=>setTimeout(done,90));assert.equal(a.doc.querySelector('.ink'),null);
+});
+test('the reader works when handwriting cannot be loaded',async t=>{
+  const a=await app(t,{inkRows:new Error('No such table')});
+  assert.equal(a.doc.querySelector('#nprior-note').textContent,mark.note);assert.deepEqual(a.errors,[]);
 });

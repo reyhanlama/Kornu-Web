@@ -195,7 +195,6 @@ article figcaption,article .cap{margin:10px 0 0;font:400 13.5px/1.5 var(--sans);
 .land h1{font-size:clamp(44px,5.2vw,84px)}.land .kb{display:inline-flex;align-items:center;gap:11px;height:48px}.land .kb svg{flex:none;padding:3px;width:24px;height:24px;border-radius:6px;background:#fff}
 .lsheet{position:relative;display:flex;flex-direction:column;justify-content:center;padding:72px clamp(24px,3.4vw,56px) 104px clamp(32px,5vw,84px);background:var(--page);box-shadow:-1px 0 0 rgba(var(--shade),.06),-18px 0 40px -24px rgba(var(--shade),.18)}
 .lgo{display:flex;flex-wrap:wrap;gap:10px}.land a.kb{text-decoration:none;font-size:15px;padding:0 20px}.land .kb.alt{background:none;color:var(--text);box-shadow:inset 0 0 0 1px var(--faint)}.land .kb.alt:hover{background:var(--hover)}.lin small a{color:inherit}
-.lmore{list-style:none;margin:36px 0 0;padding:0;max-width:46ch;font-size:14.5px;line-height:1.5;color:var(--soft)}.lmore li{padding:11px 0;border-top:1px solid var(--line)}
 .lhand{width:150px;height:auto;margin:-6px 0 0 -4px;fill:none;stroke:var(--ib);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;overflow:visible;transform:rotate(-3deg)}.lhand path{stroke-dasharray:1;animation:lpen var(--t) linear var(--d) both}
 @keyframes lpen{from{stroke-dashoffset:1;opacity:0}1%{opacity:1}}
 .ltext{width:100%;max-width:760px}.lsheet h2{margin:0 0 26px;font:500 clamp(26px,2.3vw,34px)/1.15 var(--serif);letter-spacing:-.018em}

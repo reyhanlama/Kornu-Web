@@ -10,10 +10,13 @@ const handNote = delay => `<svg class="lhand" viewBox="-6 2 224 62" role="img" a
 
 /* Where invite requests go. Shown publicly on the page. */
 export const INVITE_EMAIL = 'reyhantamang@gmail.com';
-export function inviteLink(email = INVITE_EMAIL) {
-  const fields = {view: 'cm', fs: '1', to: email, su: 'Kornu invite', body: 'Hi, I’d like to try Kornu.\n\nThe Google account I’ll sign in with: '};
-  return 'https://mail.google.com/mail/?' + Object.entries(fields).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
-}
+const INVITE = {
+  subject: 'Could I try Kornu?',
+  body: ['Hi Reyhan,', '', 'I’d like to try Kornu.', '', 'What I usually read: ', 'What I read on (iPad with a Pencil, phone, computer): ', 'The Google account I’ll sign in with: ', '', 'Thanks!'].join('\r\n')
+};
+const query = fields => Object.entries(fields).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+export const inviteLink = (email = INVITE_EMAIL) => 'https://mail.google.com/mail/?' + query({view: 'cm', fs: '1', to: email, su: INVITE.subject, body: INVITE.body});
+export const inviteMailto = (email = INVITE_EMAIL) => `mailto:${email}?${query(INVITE)}`;
 
 const PENS = [['y', 'Yellow highlighter'], ['r', 'Red highlighter'], ['g', 'Green highlighter'], ['u', 'Underline']];
 const GOOGLE = '<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.700 1.200 9.200 3.600l6.900-6.900C35.900 2.400 30.500 0 24 0 14.600 0 6.500 5.400 2.600 13.200l8 6.200C12.400 13.700 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M47 24.600c0-1.600-.1-3.100-.4-4.600H24v9h12.900c-.6 3-2.200 5.500-4.800 7.200l7.700 6C44.400 38 47 32 47 24.600z"/><path fill="#FBBC05" d="M10.500 28.600a14.500 14.500 0 0 1 0-9.200l-8-6.200a24 24 0 0 0 0 21.600l8-6.200z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.700-6c-2.200 1.500-5 2.300-8.200 2.300-6.300 0-11.600-4.200-13.500-9.900l-8 6.200C6.500 42.600 14.600 48 24 48z"/></svg>';
@@ -33,7 +36,7 @@ export function landingView(text, clipping = false) {
   const kind = primary => primary ? 'kb' : 'kb alt';
   const invite = `<a class="${kind(!clipping)}" href="${inviteLink().replaceAll('&', '&amp;')}" target="_blank" rel="noopener noreferrer">Get an invite</a>`;
   const signIn = `<button class="${kind(clipping)}" type="button" data-action="sign-in-google">${GOOGLE}Continue with Google</button>`;
-  return `<main class="access land"><section class="lin"><span class="wordmark" role="img" aria-label="Kornu"></span><div><h1>Read with a pen in your hand.</h1><p>${text}</p><div class="lgo">${clipping ? signIn + invite : invite + signIn}</div><small>It’s invite-only for now, while I’m still building it.<br>You can also write to <a href="mailto:${INVITE_EMAIL}?subject=Kornu%20invite">${INVITE_EMAIL}</a>.</small></div><a href="/privacy.html">Privacy</a></section>
+  return `<main class="access land"><section class="lin"><span class="wordmark" role="img" aria-label="Kornu"></span><div><h1>Read with a pen in your hand.</h1><p>${text}</p><div class="lgo">${clipping ? signIn + invite : invite + signIn}</div><small>It’s invite-only for now, while I’m still building it.<br>You can also write to <a href="${inviteMailto().replaceAll('&', '&amp;')}">${INVITE_EMAIL}</a>.</small></div><a href="/privacy.html">Privacy</a></section>
 <section class="lsheet" aria-label="A page to try"><div class="ltext"><h2>Notes in the margin</h2>${paragraphs}</div><div class="lpens" role="group" aria-label="Pens"><span>Pick a pen, then a sentence</span>${PENS.map(([id, label], i) => `<button type="button" data-pen="${id}" aria-label="${label}" title="${label}" aria-pressed="${i === 0}"><i></i></button>`).join('')}</div></section></main>`;
 }
 

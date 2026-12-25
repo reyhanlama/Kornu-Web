@@ -11,7 +11,7 @@ import * as transfer from './public/transfer.js';
 import {createStudio} from './public/studio.js';
 import {mergeInk,inkOn} from './public/ink.js';
 import {mergeReading,same} from './public/merge.js';
-import {landingView,bindLanding,inviteLink} from './public/landing.js';
+import {landingView,bindLanding,inviteLink,inviteMailto} from './public/landing.js';
 
 const source = await readFile(new URL('./public/app.js',import.meta.url),'utf8');
 const html = await readFile(new URL('./public/index.html',import.meta.url),'utf8');
@@ -508,6 +508,10 @@ test('the sign-in page offers an invite and puts sign-in first after a clip',()=
   assert.equal(link.textContent,'Get an invite');assert.equal(link.href,inviteLink());
   const url=new URL(inviteLink('me+kornu@example.com'));
   assert.equal(url.host,'mail.google.com');assert.equal(url.searchParams.get('to'),'me+kornu@example.com');
-  assert.match(url.searchParams.get('body'),/Google account/);
+  assert.equal(url.searchParams.get('su'),'Could I try Kornu?');
+  const lines=url.searchParams.get('body').split('\r\n');
+  assert.equal(lines.length,9);assert.equal(lines[0],'Hi Reyhan,');assert.equal(lines[1],'');assert.match(lines[6],/Google account/);
+  assert.equal(new URL(inviteMailto()).searchParams.get('body'),url.searchParams.get('body'));
+  assert.equal(read(false).querySelector('small a').href,inviteMailto());
   assert.equal(read(true).querySelector('.lgo').firstElementChild.dataset.action,'sign-in-google');
 });

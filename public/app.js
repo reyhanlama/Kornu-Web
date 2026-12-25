@@ -171,8 +171,8 @@ function accessView() {
   const loading = cloud.configured && !authReady, setup = !cloud.configured;
   const [title,text] = loading ? ['Opening your library.','Checking your profile…'] :
     setup ? ['Kornu needs its account connection.','Connect the Supabase project to use Kornu.'] :
-    ['Read with a pen in your hand.',pendingClipURL ? 'Sign in to save the article you just clipped. Kornu finishes saving it when you return.' : 'Save articles, mark the lines worth keeping, and write in the margin.'];
-  if (!loading && !setup) return landingView(text);
+    ['Read with a pen in your hand.',pendingClipURL ? 'Sign in to save the article you just clipped. Kornu finishes saving it when you return.' : 'I kept changing apps to take notes while I was reading. Kornu is my try at keeping both on the same page.'];
+  if (!loading && !setup) return landingView(text, Boolean(pendingClipURL));
   return `<main class="access quiet"><span class="wordmark" role="img" aria-label="Kornu"></span><div><h1>${title}</h1><p>${text}</p></div><a href="/privacy.html">Privacy</a></main>`;
 }
 

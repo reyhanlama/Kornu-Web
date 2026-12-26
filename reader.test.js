@@ -184,6 +184,17 @@ test('theme and text size change without disturbing the page, and are remembered
   assert.equal(a.doc.querySelector('#art').style.getPropertyValue('--fs'),'24px');assert.equal(a.w.localStorage.getItem('kornu.text-size.v1'),'24');
 });
 
+test('sans serif is a choice on this device: the page changes letters, nothing saved to the account does',async t=>{
+  const a=await app(t,{inkRows:[inkRow('bb',{anchor:{...inkRow('x').anchor,place:'text'}})]}),art=a.doc.querySelector('#art'),saved=JSON.stringify(a.w.__app.store());
+  assert.equal(art.dataset.face,'serif');
+  a.click('#aaB');a.click('#aa [data-face="sans"]');
+  assert.equal(art.dataset.face,'sans');assert.equal(a.w.localStorage.getItem('kornu.face.v1'),'"sans"');
+  assert.equal(a.doc.activeElement.dataset.face,'sans');assert.equal(a.doc.activeElement.getAttribute('aria-pressed'),'true');
+  assert.equal(a.doc.querySelectorAll('#over .ink path').length,1);assert.ok(a.doc.querySelector('#nprior-note'));assert.equal(a.doc.querySelectorAll('article').length,1);
+  a.click('#aa [data-face="serif"]');assert.equal(art.dataset.face,'serif');
+  assert.equal(JSON.stringify(a.w.__app.store()),saved);assert.equal(a.uploads.length,0);
+});
+
 test('cloud failure retains local note and queues the same reading; changing accounts hides prior notes',async t=>{
   const a=await app(t);a.failCloud();a.click('#nprior-note');a.type('Saved while offline.');
   await a.w.__app.flushCloudSync();

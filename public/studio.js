@@ -46,7 +46,7 @@ const SHELL = `<div id="world">
   <main id="page" aria-label="Article">
     <div id="sc"><div id="hold"><div id="sheet"><div id="beam" aria-hidden="true">${'<i></i>'.repeat(24)}</div><svg id="under" width="1" height="1" aria-hidden="true"></svg><article id="art"></article><svg id="over" width="1" height="1" aria-hidden="true"></svg><div id="notes" aria-label="Your notes"></div></div></div></div>
     <div class="bar" id="barL"></div>
-    <div class="bar" id="barR"><button class="gb" id="back" type="button">${IC.back}<span id="backTo"></span></button><span id="crumb"></span><span class="sp"></span><span id="syncBad" data-cloud-status></span><span id="left"></span><button class="gb" id="shelfB" type="button" hidden></button><button class="gb" id="aaB" type="button" aria-expanded="false" aria-label="Text size and theme"><span class="aa">Aa</span></button><button class="gb" data-a="more" type="button" aria-label="More for this reading" aria-expanded="false">${IC.dots}</button></div>
+    <div class="bar" id="barR"><button class="gb" id="back" type="button">${IC.back}<span id="backTo"></span></button><span id="crumb"></span><span class="sp"></span><span id="syncBad" data-cloud-status></span><span id="left"></span><button class="gb" id="shelfB" type="button" hidden></button><button class="gb" id="aaB" type="button" aria-expanded="false" aria-label="Text size, font and theme"><span class="aa">Aa</span></button><button class="gb" data-a="more" type="button" aria-label="More for this reading" aria-expanded="false">${IC.dots}</button></div>
     <div id="map" role="slider" tabindex="0" aria-label="Place in the article" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100"></div><div id="tip" aria-hidden="true"></div>
     <div id="meas" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Text width"></div>
     <div id="popHost"></div><div id="aaH"></div>
@@ -76,6 +76,7 @@ export function createStudio({win, host}) {
   let fs = clamp(Number(stored('kornu.text-size.v1', 20)) || 20, 16, 28), hlc = 'y', undoS = [], openId = null, linger = null;
   let W = 1440, H = 900, LIB = 584, CW = 620, cwUser = Number(stored('kornu.text-width.v1', 0)) || 0, MX = 676, OX = 200, MW = 360, nar = false, one = false, solo = false, edge = 0;
   let lefty = stored('kornu.hand.v1', 'right') === 'left', EX = 84;   // left-handed: notes to the left of the text, the strip on the right; EX is the text's distance from the window edge
+  let face = stored('kornu.face.v1', 'serif') === 'sans' ? 'sans' : 'serif';
   let S0 = .7, SS = 1, t = 0, tGoal = 0, vel = 0, pv = 0, hot = null, fresh = null, cu = null, menu = null, ed = null;
   let artKey = '', P = [], textNodes = new Map(), geo = new Map(), aim = null, pinned = false, wheeled = false, touch = false;
 
@@ -382,12 +383,25 @@ export function createStudio({win, host}) {
     if (at.a !== null) for (let back = 0; back < 4 && !lines.length; back++) lines = rects({p, a:Math.max(0, at.a - back), b:at.b});
     const k = el && lines.length && /Inter|sans-serif|mono/.test(win.getComputedStyle(el).fontFamily.split(',')[0]) ? .8 : .735;   // how far down its box a font's baseline sits
     lines.forEach(l => { l.base = l.y + l.h * k; });
-    return {p, el, lines, chars:at.a === null ? 0 : at.b - at.a};
+    return {p, el, lines, a:at.a, b:at.b, chars:at.a === null ? 0 : at.b - at.a};
+  }
+
+  /* ink on the words was drawn to the width they had in the letters it was written over */
+  const widths = new Map();
+  function inkStretch(g, el, a, b) {
+    const wrote = g.anchor.face === 'sans' ? 'sans' : 'serif', text = el && a !== null ? el.textContent.slice(a, b) : '';
+    if (wrote === face || !text.trim() || el.tagName === 'PRE') return 1;
+    const key = [el.tagName, face, fs, text].join('|');
+    if (!widths.has(key)) {
+      const wide = f => { const box = doc.createElement('article'), line = doc.createElement(el.dataset.p === '@' ? 'h1' : el.tagName);box.dataset.face = f;box.style.cssText = `position:absolute;visibility:hidden;width:max-content;padding:0;--fs:${fs}px`;line.style.cssText = 'display:inline-block;white-space:pre';line.textContent = text;box.append(line);art.parentNode.append(box);const w = line.offsetWidth;box.remove();return w; };
+      const was = wide(wrote), is = wide(face);widths.set(key, was && is ? clamp(is / was, .75, 1.35) : 1);
+    }
+    return widths.get(key);
   }
 
   function layout(live) {
     if (!openId) return;
-    sheet.style.width = (nar ? CW : MX + MW) + 'px';art.style.width = CW + 'px';art.style.setProperty('--fs', fs + 'px');
+    sheet.style.width = (nar ? CW : MX + MW) + 'px';art.style.width = CW + 'px';art.style.setProperty('--fs', fs + 'px');art.dataset.face = face;
     const it = item(openId), M = P.length ? marksOf(openId) : [], N = $('notes'), blocks = [];let U = '', O = '';N.classList.toggle('live', Boolean(live));
     const about = ed?.m.article && ed.m.readingID === openId ? ed.m : host.articleNote(openId) && !waiting(it) ? articleNoteMark(openId, host.articleNote(openId)) : null;
     geo = new Map();
@@ -435,10 +449,10 @@ export function createStudio({win, host}) {
       if (style === 'hl') U += `<g data-mark="${esc(m.id)}" class="${hot === m.id ? 'hot' : ''}">${R.map((q, i) => `<path class="${f}"${an} style="animation-delay:${i * .14}s" d="M${r1(q.x - 3)} ${r1(q.y + q.h * .52 + .8)}L${r1(q.x + q.w + 3)} ${r1(q.y + q.h * .52 - .6)}" stroke="${HLS[hlColour(m)][0]}" stroke-width="${r1(w * 1.28)}"/>`).join('')}</g>`;
       else if (style === 'ul') O += `<path data-mark="${esc(m.id)}" class="s${f}"${an} d="${underline(m, R)}" stroke="var(--ib)" stroke-width="${hot === m.id ? 2.8 : 2.1}"/>`;
     }
-    for (const {g, p, el, lines, chars} of words) {
+    for (const {g, p, el, lines, chars, a, b} of words) {
       const box = inkBox(g.strokes), wide = lines.reduce((sum, l) => sum + l.w, 0);
       const scale = p === '@' ? (chars > 2 ? clamp(wide / box.w, .6, 1.8) : 1) : fs / 20 * ({H2:1.32 / 1.4, H3:1.12 / 1.15}[el.tagName] || 1);
-      O += `<g class="ink">${onWords(g.strokes, lines, scale, g.anchor.base ?? 20).map(([s, at], i) => strokeSVG(s, outline(at), at, `w${esc(g.id)}-${i}`)).join('')}</g>`;
+      O += `<g class="ink">${onWords(g.strokes, lines, scale, g.anchor.base ?? 20, p === '@' ? 1 : inkStretch(g, el, a, b)).map(([s, at], i) => strokeSVG(s, outline(at), at, `w${esc(g.id)}-${i}`)).join('')}</g>`;
     }
     $('under').innerHTML = U;$('over').innerHTML = O;
     /* 4. place it; nothing in the margin may sit on top of anything else */
@@ -794,13 +808,14 @@ export function createStudio({win, host}) {
   let aaOn = false;const isDark = () => ROOT.dataset.theme === 'dark';
   function aa(v = aaOn) {
     aaOn = v;$('aaB').setAttribute('aria-expanded', aaOn);if (!aaOn) { $('aaH').innerHTML = '';return; }const dk = isDark();
-    $('aaH').innerHTML = `<div class="sheetp" id="aa"><div class="rowx"><span style="font-size:16px" aria-hidden="true">A</span><input id="fsz" type="range" min="16" max="28" step=".25" value="${fs}" aria-label="Text size"><span style="font-size:27px" aria-hidden="true">A</span></div><div class="seg"><button type="button" class="${dk ? '' : 'on'}" aria-pressed="${!dk}" data-k="light">Light</button><button type="button" class="${dk ? 'on' : ''}" aria-pressed="${dk}" data-k="dark">Dark</button></div><div class="seg" role="group" aria-label="Writing hand">${[['left', 'Left-handed'], ['right', 'Right-handed']].map(([k, l]) => `<button type="button" class="${lefty === (k === 'left') ? 'on' : ''}" aria-pressed="${lefty === (k === 'left')}" data-hand="${k}">${l}</button>`).join('')}</div></div>`;
+    $('aaH').innerHTML = `<div class="sheetp" id="aa"><div class="rowx"><span style="font-size:16px" aria-hidden="true">A</span><input id="fsz" type="range" min="16" max="28" step=".25" value="${fs}" aria-label="Text size"><span style="font-size:27px" aria-hidden="true">A</span></div><div class="seg"><button type="button" class="${dk ? '' : 'on'}" aria-pressed="${!dk}" data-k="light">Light</button><button type="button" class="${dk ? 'on' : ''}" aria-pressed="${dk}" data-k="dark">Dark</button></div><div class="seg" role="group" aria-label="Letters">${[['serif', 'Serif'], ['sans', 'Sans serif']].map(([k, l]) => `<button type="button" class="${face === k ? 'on' : ''}" aria-pressed="${face === k}" data-face="${k}">${l}</button>`).join('')}</div><div class="seg" role="group" aria-label="Writing hand">${[['left', 'Left-handed'], ['right', 'Right-handed']].map(([k, l]) => `<button type="button" class="${lefty === (k === 'left') ? 'on' : ''}" aria-pressed="${lefty === (k === 'left')}" data-hand="${k}">${l}</button>`).join('')}</div></div>`;
     $('fsz').oninput = e => resize(Number(e.target.value));$('fsz').onchange = () => map();
-    $('aa').onclick = e => { const h = e.target.closest('[data-hand]');if (h) { setHand(h.dataset.hand === 'left');aa();$('aa').querySelector(`[data-hand="${h.dataset.hand}"]`).focus({preventScroll:true});return; }const b = e.target.closest('[data-k]');if (b) { host.setTheme(b.dataset.k);aa(); } };
+    $('aa').onclick = e => { const h = e.target.closest('[data-hand]');if (h) { setHand(h.dataset.hand === 'left');aa();$('aa').querySelector(`[data-hand="${h.dataset.hand}"]`).focus({preventScroll:true});return; }const f = e.target.closest('[data-face]');if (f) { setFace(f.dataset.face);aa();$('aa').querySelector(`[data-face="${f.dataset.face}"]`).focus({preventScroll:true});return; }const b = e.target.closest('[data-k]');if (b) { host.setTheme(b.dataset.k);aa(); } };
   }
   /* keep the line under your eyes where it is while the text reflows around it */
   function reflow(change) { const eye = H * .36, at = fOf(sc.scrollTop + eye), top = sc.scrollTop < 60;change();layout(true);if (!top) sc.scrollTop = yOf(at) - eye;thumbAt();if (menu) placeMenu(); }
   function resize(v) { v = clamp(v, 16, 28);if (v !== fs) { reflow(() => { fs = v; });keep('kornu.text-size.v1', fs); } }
+  function setFace(f) { if (f === face) return;keep('kornu.face.v1', f);reflow(() => { face = f; });map(); }
   function setHand(left) { if (left === lefty) return;keep('kornu.hand.v1', left ? 'left' : 'right');reflow(() => { lefty = left;fit0(); });applyT(); }
   /* which side the text sits on, and the handle that sets its width */
   function sides() { OX = lefty ? W - EX - CW : EX;$('page').classList.toggle('lefty', lefty);$('page').classList.toggle('nleft', lefty && !nar);$('meas').style.left = (lefty ? OX - 40 : OX + CW + 16) + 'px'; }
@@ -985,7 +1000,7 @@ export function createStudio({win, host}) {
     S = {section:'now', sel:{}, filter:'all', search:'', nbk:false};places = stored(placeKey(), {});
     openId = linger = ed = menu = cu = hot = aim = moreOn = null;artKey = '';P = [];undoS = [];t = tGoal = vel = pv = 0;cmdOn = aaOn = peeking = springing = false;cy.on = false;
     B.classList.remove('reading', 'k');bind();fit0();applyT();
-    doc.fonts?.ready?.then(() => { if (on && openId) { layout();map();place(true); } });
+    doc.fonts?.ready?.then(() => { widths.clear();if (on && openId) { layout();map();place(true); } });
   }
   function unmount() { if (!on) return;on = false;ed = null;observer?.disconnect();win.clearTimeout(peekTimer);B.classList.remove('reading', 'k', 'fold', 'one', 'solo', 'roomy'); }
   /* redraw after the library changed underneath, without moving you or interrupting a note */

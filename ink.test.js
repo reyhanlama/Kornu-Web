@@ -33,6 +33,12 @@ test('an underline or ring follows words that wrap here', () => {
   assert.equal(rings.length, 2);assert.ok(rings[0].x0 < 500 && rings[0].x1 > 560);assert.ok(rings[1].x0 < 0 && rings[1].x1 > 40 && rings[1].x1 < 60);
   assert.deepEqual(onWords([{p:[0, 21, 2]}], [lines[0]], 1.4, 21)[0][1], [500, 100, 2.8]);
 });
+test('ink on the words is as wide as the words in other letters, and no taller', () => {
+  const one = [{x:100, w:110, base:100}], [[, p]] = onWords([{p:line(0, 100, 24)}], one, 1, 21, 1.1);
+  assert.ok(Math.abs(p.at(-3) - 210) < .001);assert.equal(p[1], 103);assert.equal(p[2], 2);
+  const parts = onWords([{p:line(0, 100, 24)}], [{x:500, w:66, base:100}, {x:0, w:44, base:132}], 1, 21, 1.1).map(([, q]) => q);
+  assert.ok(Math.abs(parts[1].at(-3) - 44) < .001, 'the underline reaches the end of the last word');
+});
 test('newer handwriting wins, erased stays erased, and only new strokes are drawn on', () => {
   const all = new Map();mergeInk(all, [row('a', 10)]);assert.equal(inkOn(all, 'r')[0].strokes[0].born, undefined);
   assert.equal(mergeInk(all, [row('a', 9), row('a', 10)], true, 500).size, 0);

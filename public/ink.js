@@ -60,9 +60,10 @@ export function locateInk(anchor, paragraphs, header = '') {
   return {p:anchor.paragraph, a:null};
 }
 
-/** Ink on the words, in screen units. `lines` are the pieces of the words here, which may wrap where the iPad did not. */
-export function onWords(strokes, lines, scale, base) {
-  const box = inkBox(strokes), move = (p, x, y) => p.map((v, i) => i % 3 === 0 ? x + v * scale : i % 3 === 1 ? y(v) : v * scale);
+/** Ink on the words, in screen units. `lines` are the pieces of the words here, which may wrap where the iPad did not.
+    `stretch` is how much wider the words are here than in the letters they were marked in. */
+export function onWords(strokes, lines, scale, base, stretch = 1) {
+  const box = inkBox(strokes), move = (p, x, y) => p.map((v, i) => i % 3 === 0 ? x + v * scale * stretch : i % 3 === 1 ? y(v) : v * scale);
   const yOn = line => v => line.base + (v - base) * scale;
   if (lines.length < 2 || box.h > 46) return strokes.map(s => [s, move(s.p, lines[0].x, yOn(lines[0]))]);
   const out = [];
@@ -72,7 +73,7 @@ export function onWords(strokes, lines, scale, base) {
       let start = 0;
       lines.forEach((line, i) => {
         const last = i === lines.length - 1, part = [];
-        for (let k = 0; k + 2 < s.p.length; k += 3) { const x = s.p[k] * scale;if ((x >= start || !i) && (x < start + line.w || last)) part.push(line.x + x - start, yOn(line)(s.p[k + 1]), s.p[k + 2] * scale); }
+        for (let k = 0; k + 2 < s.p.length; k += 3) { const x = s.p[k] * scale * stretch;if ((x >= start || !i) && (x < start + line.w || last)) part.push(line.x + x - start, yOn(line)(s.p[k + 1]), s.p[k + 2] * scale); }
         if (part.length > 3) out.push([s, part]);
         start += line.w;
       });

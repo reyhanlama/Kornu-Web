@@ -1,6 +1,7 @@
 import { putSnapshot, getSnapshot, putAsset, getAsset, putBook, getBook, getAllSnapshotEntries, getAllAssets } from './storage.js';
 import { cloud } from './cloud.js';
 import { inspectBook, openBook } from './book.js';
+import { selectionActions, noteMarker, passageNoteEditor, asideMark, markResult } from './reading-components.js';
 
 const STORE_KEY = 'kornu.web.v1';
 const accountStoreKey = (id) => `${STORE_KEY}.account.${id}`;
@@ -476,7 +477,7 @@ function marksView() {
   return shell(`<div class="content-wrap"><div class="page-heading"><div><div class="eyebrow">YOUR PASSAGES</div><h1>Marks & Notes</h1><p>Open a mark to return to its place in the reading.</p></div></div>${searchBar('Search passages and notes')}
     <div class="marks-layout"><div class="marks-column"><div class="section-heading"><h2>Passages</h2><span class="count-label">${results.length}</span></div>${results.length ? results.map((mark) => {
       const item = store.readings.find((entry) => entry.id === mark.readingID);
-      return `<button class="mark-result" data-jump="${esc(mark.id)}"><span class="mark-kind">${mark.kind === 'note' ? `<i class="mark-number">${noteNumber(mark)}</i>` : esc(markNames[mark.kind])}</span><span class="mark-result-main"><span class="mark-source">${esc(item?.title || 'Reading')} · ${esc(item?.source || '')}</span><strong>“${esc(mark.quote)}”</strong>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</span><span class="mark-result-arrow">${icon('arrow', 18)}</span></button>`;
+      return markResult(mark, noteNumber(mark), item, icon('arrow', 18));
     }).join('') : `<div class="empty marks-empty">${icon('mark', 24)}<strong>Your marks will gather here.</strong><p>Open a reading, select a passage, and add a highlight, underline, or note.</p><button class="outline-button" data-route="library">Browse library ${icon('arrow', 16)}</button></div>`}</div></div></div>`, 'Marks & Notes');
 }
 
@@ -519,7 +520,7 @@ function markedText(item, paragraph, index, richHTML = null) {
 function articleParagraph(item, text, index) {
   const notes = marksFor(item.id).filter((mark) => mark.kind === 'note' && mark.paragraphIndex === index);
   const figures = (item.images || []).filter((image) => image.afterParagraph === index).map((image) => `<figure><img src="${esc(image.url)}" alt="${esc(image.caption || '')}" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(image.caption)}</figcaption></figure>`).join('');
-  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item, text, index)}</p>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>${figures}`;
+  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item, text, index)}</p>${notes.map((mark) => noteMarker(mark, noteNumber(mark))).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>${figures}`;
 }
 
 function notePreview(mark) {
@@ -529,7 +530,7 @@ function notePreview(mark) {
 
 function passageNote(mark) {
   if (openNoteID !== mark.id) return '';
-  return `<form class="passage-note" data-note-id="${esc(mark.id)}" aria-label="Note ${noteNumber(mark)}"><div class="passage-note-top"><span>NOTE ${noteNumber(mark)}</span><button type="button" class="passage-note-close" data-close-note aria-label="Close note">${icon('close', 15)}</button></div><blockquote>“${esc(mark.quote)}”</blockquote><label for="passage-note-text">Your thought</label><textarea id="passage-note-text" rows="5" placeholder="Write beside this passage…">${esc(mark.note || '')}</textarea><div class="passage-note-foot"><span class="passage-note-status" aria-live="polite">Saved in this browser</span><button type="button" class="passage-note-delete" data-delete-mark="${esc(mark.id)}">Delete</button></div></form>`;
+  return passageNoteEditor(mark, noteNumber(mark), icon('close', 15));
 }
 
 function articleBlock(item, block) {
@@ -547,7 +548,7 @@ function articleBlock(item, block) {
   const tag = block.kind === 'heading' ? (block.level <= 2 ? 'h2' : 'h3') : block.kind === 'quote' ? 'blockquote' : block.kind === 'code' ? 'pre' : 'p';
   const typeClass = `body-${block.kind}`;
   const listPrefix = block.kind === 'list-item' ? `<span class="list-prefix" aria-hidden="true">${block.ordered ? `${Number(block.number) || 1}.` : '•'}</span>` : '';
-  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>`;
+  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}>${notes.map((mark) => noteMarker(mark, noteNumber(mark))).join('')}${notes.map(passageNote).join('')}${notePreview(notes.find((mark) => mark.note && mark.id !== openNoteID))}</div>`;
 }
 
 function bookReaderView(item) {
@@ -606,7 +607,7 @@ function readerView() {
   return shell(`<div class="reader-layout"><div class="reader-main"><div class="reader-toolbar"><button class="back-button" data-action="close-reader">${icon('back', 17)} Back</button><span class="reader-toolbar-source">${esc(item.source)}</span><div class="reader-toolbar-right"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="plain-button">Original article ${icon('external', 15)}</a>${item.source !== 'Kornu sample' ? `<button class="plain-button recapture-button" data-retry="${esc(item.id)}" title="Capture this article again">${icon('download', 15)}<span>Recapture</span></button>` : ''}<button class="plain-button" data-action="toggle-marks">${icon('mark', 16)} Marks <span class="toolbar-count">${count}</span></button></div></div>
     <article class="paper${arrivalClass}" id="reading-paper"><div class="article-overline">SAVED ${day(item.savedAt).toUpperCase()}</div><h1>${esc(item.title)}</h1><div class="article-meta"><span>${minutes(item)} min read</span><i aria-hidden="true"></i><span>${esc(item.source)}</span></div>${item.byline ? `<div class="article-byline">By ${esc(item.byline)}</div>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><div class="capture-notice-actions"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original ${icon('external', 14)}</a><button data-retry="${esc(item.id)}">Retry capture ${icon('arrow', 14)}</button></div></div>` : ''}<div class="article-rule"></div><div class="article-body">${item.blocks ? item.blocks.map((block) => articleBlock(item, block)).join('') : item.paragraphs.map((paragraph, index) => articleParagraph(item, paragraph, index)).join('')}</div><div class="article-end"><span class="end-mark">✳</span><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check', 15)}</button></div></article></div>
     <aside class="reader-aside ${showReaderMarks ? '' : 'reader-aside-hidden'}"><div class="aside-inner"><div class="aside-heading"><span class="overline">THIS READING</span><button class="aside-close" data-action="toggle-marks" aria-label="Close marks">${icon('close', 16)}</button></div><h2>Room for thought.</h2><p class="aside-subtitle">Select a passage to highlight, underline, or leave a note.</p><div class="aside-divider"></div><div class="aside-section-heading"><strong>Your marks</strong><span>${count}</span></div>
-      ${itemMarks.length ? itemMarks.map((mark) => `<button class="aside-mark" data-jump="${esc(mark.id)}"><span class="aside-mark-type">${mark.kind === 'note' ? `NOTE ${noteNumber(mark)}` : esc(markNames[mark.kind]).toUpperCase()}</span><span>“${esc(mark.quote)}”</span>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</button>`).join('') : '<div class="aside-empty">Your first mark will appear here.</div>'}
+      ${itemMarks.length ? itemMarks.map((mark) => asideMark(mark, noteNumber(mark))).join('') : '<div class="aside-empty">Your first mark will appear here.</div>'}
       <div class="aside-divider"></div><button class="article-note-button" data-action="article-note"><span class="overline">READING NOTE</span><span>${articleNote ? esc(articleNote) : 'Why did you save this? Add a thought.'}</span>${icon('arrow', 16)}</button>
       <div class="aside-storage">Saved in this browser</div></div></aside></div>`, item.title, 'Library');
 }
@@ -767,7 +768,7 @@ function inspectSelection() {
   selection = { paragraphIndex: Number(startParagraph.dataset.paragraph), start, end: start + quote.length, quote };
   const rect = range.getBoundingClientRect();
   const menu = $('#selection-menu');
-  menu.innerHTML = `<button data-mark-kind="highlight">Highlight</button><button data-mark-kind="underline">Underline</button><button data-mark-kind="note">Add note</button>`;
+  menu.innerHTML = selectionActions();
   menu.style.left = `${Math.max(8, Math.min(innerWidth - 298, rect.left + rect.width / 2 - 145))}px`;
   menu.style.top = `${Math.max(8, rect.top - 52)}px`;
   menu.hidden = false;

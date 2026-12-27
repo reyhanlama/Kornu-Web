@@ -15,6 +15,7 @@ let articleURL = null;
 let phase = 'ready';
 let clipTabID = null;
 let readingURL = null;
+let handoffURL = null;
 let originalTitle = 'Untitled page';
 
 function present(heading, context = '', symbol = '', kind = '') {
@@ -123,15 +124,15 @@ function showPermissionNeeded(requesting = false) {
 
 function showHandoff() {
   phase = 'handoff';
-  present('Opening in Kornu.', originalTitle, '↗', 'permission');
-  saveButton.disabled = true;
+  present('Open Kornu to save.', originalTitle, '↗', 'permission');
+  saveButton.disabled = false;
   saveButton.classList.remove('is-saving', 'is-saved', 'is-review');
   saveLabel.textContent = 'Continue in Kornu';
   saveSymbol.textContent = '→';
   captureSteps.hidden = true;
-  message.classList.remove('is-success');
-  message.classList.add('is-pending');
-  message.textContent = 'This browser finishes saving in an active Kornu tab.';
+  siteInput.disabled = false;
+  message.classList.remove('is-success', 'is-pending');
+  message.textContent = 'This browser needs a visible Kornu tab to finish saving. Open it when you’re ready.';
 }
 
 function showAuthRequired() {
@@ -231,6 +232,13 @@ siteInput.addEventListener('change', async () => {
 });
 
 saveButton.addEventListener('click', async () => {
+  if (phase === 'handoff') {
+    try {
+      await chrome.tabs.create({ url: handoffURL, active: true });
+      window.close();
+    } catch (error) { showError(error); }
+    return;
+  }
   if (phase === 'auth-required') {
     if (clipTabID) await chrome.tabs.update(clipTabID, { active: true });
     window.close();
@@ -269,10 +277,8 @@ saveButton.addEventListener('click', async () => {
       tab = await chrome.tabs.create({ url: site.href, active: false });
     } catch (error) {
       if (!requiresActiveTab(error)) throw error;
+      handoffURL = site.href;
       showHandoff();
-      await new Promise((resolve) => setTimeout(resolve, 320));
-      await chrome.tabs.create({ url: site.href, active: true });
-      window.close();
       return;
     }
     clipTabID = tab.id;

@@ -51,7 +51,7 @@ window.chrome = {
     query: async () => [{ url: preview.scenario === 'unsupported' ? 'chrome://settings' : preview.articleURL, title: preview.articleTitle }],
     create: async ({ url, active }) => {
       if (active === false && preview.scenario === 'active') {
-        announce('Browser requires an active tab');
+        announce('Browser requires an active tab; waiting for Continue in Kornu', 'handoff');
         throw new Error('Owl extension-created tabs must be active.');
       }
       if (url.includes('#/clip?')) {

@@ -10,6 +10,7 @@
     "prestart": "node build.js",
     "start": "node server.js",
     "clipper:preview": "node clipper-lab/server.js",
+    "reading:preview": "node reading-lab/server.js",
     "test": "node --test"
   },
   "dependencies": {

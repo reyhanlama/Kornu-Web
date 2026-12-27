@@ -68,6 +68,8 @@ test('clipper captures in a background Kornu tab and offers to open the saved re
   assert.equal(document.querySelector('#page-title').textContent, 'Saved to your library.');
   assert.equal(document.querySelector('#article-context').textContent, 'An article');
   assert.equal(document.querySelector('#message').textContent, '');
+  assert.equal(calls.opened.some((tab) => tab.active), false);
+  assert.equal(calls.closed, 0);
 
   document.querySelector('#save').click();
   await tick();
@@ -125,7 +127,7 @@ test('clipper explains when the selected Kornu site has no account setup', async
   assert.equal(calls.removed[0], 42);
 });
 
-test('clipper opens an active Kornu reading when the browser disallows hidden tabs', async () => {
+test('clipper waits for a click before opening Kornu when the browser disallows hidden tabs', async () => {
   const { document, calls } = popup(
     { url: 'https://example.com/story', title: 'Story' },
     undefined,
@@ -135,14 +137,21 @@ test('clipper opens an active Kornu reading when the browser disallows hidden ta
   );
   await tick();
   document.querySelector('#save').click();
-  await new Promise((resolve) => setTimeout(resolve, 370));
+  await tick();
+  assert.deepEqual(calls.opened.map((tab) => tab.active), [false]);
+  assert.equal(calls.closed, 0);
+  assert.deepEqual(calls.removed, []);
+  assert.equal(document.querySelector('#page-title').textContent, 'Open Kornu to save.');
+  assert.equal(document.querySelector('.save-label').textContent, 'Continue in Kornu');
+  assert.equal(document.querySelector('#save').disabled, false);
+  assert.match(document.querySelector('#message').textContent, /needs a visible Kornu tab/);
+
+  document.querySelector('#save').click();
+  await tick();
   assert.deepEqual(calls.opened.map((tab) => tab.active), [false, true]);
   assert.equal(calls.opened[1].url, calls.opened[0].url);
   assert.match(calls.opened[1].url, /#\/clip\?url=/);
   assert.equal(calls.closed, 1);
-  assert.deepEqual(calls.removed, []);
-  assert.equal(document.querySelector('#page-title').textContent, 'Opening in Kornu.');
-  assert.match(document.querySelector('#message').textContent, /active Kornu tab/);
 });
 
 test('clipper disables unsupported tabs and keeps an invalid destination editable', async () => {

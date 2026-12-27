@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kornu reading preview</title>
+  <link rel="stylesheet" href="/public/style.css">
+  <link rel="stylesheet" href="frame.css">
+  <link rel="stylesheet" href="directions.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="desk.css">
+  <link rel="stylesheet" href="soft-desk.css">
+  <link rel="stylesheet" href="soft-desk-dark.css">
+  <script type="module" src="frame.js"></script>
+</head>
+<body>
+  <div id="preview-root"></div>
+  <aside id="margin-writer" role="region" aria-labelledby="writer-label" hidden>
+    <div class="writer-head"><label id="writer-label" for="thought">Your note</label><button type="button" data-resume title="Resume reading (Escape)">Done</button></div>
+    <blockquote></blockquote>
+    <textarea id="thought" rows="3" placeholder="Write a thought…"></textarea>
+    <footer><output aria-live="polite"></output><button type="button" data-remove-current>Remove</button></footer>
+  </aside>
+  <div id="lab-status" class="lab-status" role="status"></div>
+  <div id="selection-menu" role="group" aria-label="Passage actions" class="selection-menu" hidden></div>
+  <dialog id="reader-settings" aria-labelledby="settings-title">
+    <form method="dialog" class="settings-head"><h2 id="settings-title">Settings</h2><button type="submit" aria-label="Close settings" title="Close settings">×</button></form>
+    <section class="settings-section" aria-labelledby="appearance-title">
+      <h3 id="appearance-title">Appearance</h3>
+      <div class="settings-row"><div><span id="dark-mode-label">Dark mode</span><p>Use a dark appearance for reading.</p></div><button type="button" role="switch" aria-checked="true" aria-labelledby="dark-mode-label" data-toggle-theme><span aria-hidden="true"></span></button></div>
+    </section>
+  </dialog>
+  <dialog id="reading-contents" aria-labelledby="contents-title">
+    <form method="dialog" class="settings-head"><h2 id="contents-title">In this reading</h2><button type="submit" aria-label="Close contents" title="Close contents">×</button></form>
+    <nav aria-label="Article sections"></nav>
+  </dialog>
+</body>
+</html>

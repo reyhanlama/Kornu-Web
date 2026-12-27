@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Kornu Reading Lab</title>
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="picker.css">
+  <script type="module" src="studio.js"></script>
+</head>
+<body>
+  <main class="studio">
+    <header class="tools">
+      <div class="brand"><h1>Kornu Reading Lab</h1></div>
+      <div class="controls">
+        <label>Interaction <select id="example-picker">
+          <option value="note">Passage notes</option><option value="selection">Select text</option>
+          <option value="highlight">Edit a mark</option><option value="rail">All marks</option>
+          <option value="collection">Passage notebook</option>
+        </select></label>
+        <label>Width <select id="device-picker"><option value="desktop">Desktop</option><option value="tablet">Tablet</option><option value="mobile">Mobile</option></select></label>
+        <button id="reset">Reset sample</button>
+      </div>
+    </header>
+    <nav class="proto-picker" aria-label="Prototype variants">
+      <span class="proto-picker-highlight" aria-hidden="true"></span>
+      <button class="proto-picker-item" data-active aria-current="true">Paper</button>
+      <button class="proto-picker-item">Focus</button>
+      <button class="proto-picker-item">Previous</button>
+      <button class="proto-picker-item">Workspace</button>
+      <button class="proto-picker-item">Desk</button>
+      <button class="proto-picker-item">Soft desk</button>
+    </nav>
+    <section class="canvas" aria-label="Reading preview">
+      <iframe id="preview" title="Interactive reading preview" src="frame.html"></iframe>
+    </section>
+  </main>
+</body>
+</html>

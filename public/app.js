@@ -36,7 +36,15 @@ const sampleReadings = [
 const readStore = (key = STORE_KEY) => {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (saved && Array.isArray(saved.readings) && Array.isArray(saved.marks)) return saved;
+    if (saved && Array.isArray(saved.readings) && Array.isArray(saved.marks)) {
+      saved.readings.forEach((item) => {
+        if (item.status === 'preparing') {
+          item.status = 'needsReview';
+          item.issue = 'Capture was interrupted. Try again to prepare this reading.';
+        }
+      });
+      return saved;
+    }
   } catch { /* Start clean if browser storage is unavailable or malformed. */ }
   return { readings: sampleReadings, marks: [], articleNotes: {}, progress: {} };
 };
@@ -54,8 +62,9 @@ let view = location.hash.match(/^#\/(inbox|library|marks|reader)/)?.[1] || 'libr
 let readerID = location.hash.match(/^#\/reader\/([^/]+)/)?.[1] || null;
 let search = '';
 let filter = 'all';
-let showReaderMarks = true;
+let showReaderMarks = false;
 let selection = null;
+let openNoteID = null;
 let toastTimer;
 let progressTimer;
 let lastRenderedReader = null;
@@ -118,8 +127,9 @@ const icon = (name, size = 18) => {
 };
 
 function route(next, id) {
-  location.hash = next === 'reader' ? `#/reader/${id}` : `#/${next}`;
-  if (location.hash === `#/${next}` && view === next) render();
+  const destination = next === 'reader' ? `#/reader/${id}` : `#/${next}`;
+  if (location.hash === destination) render();
+  else location.hash = destination;
 }
 
 function navItem(area, label, symbol) {
@@ -453,7 +463,12 @@ function markedText(item, paragraph, index, richHTML = null) {
 function articleParagraph(item, text, index) {
   const notes = marksFor(item.id).filter((mark) => mark.kind === 'note' && mark.paragraphIndex === index);
   const figures = (item.images || []).filter((image) => image.afterParagraph === index).map((image) => `<figure><img src="${esc(image.url)}" alt="${esc(image.caption || '')}" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(image.caption)}</figcaption></figure>`).join('');
-  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item, text, index)}</p>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}</div>${figures}`;
+  return `<div class="paragraph-wrap" data-paragraph="${index}"><p class="article-paragraph">${markedText(item, text, index)}</p>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}</div>${figures}`;
+}
+
+function passageNote(mark) {
+  if (openNoteID !== mark.id) return '';
+  return `<form class="passage-note" data-note-id="${esc(mark.id)}" aria-label="Note ${noteNumber(mark)}"><div class="passage-note-top"><span>NOTE ${noteNumber(mark)}</span><button type="button" class="passage-note-close" data-close-note aria-label="Close note">${icon('close', 15)}</button></div><blockquote>“${esc(mark.quote)}”</blockquote><label for="passage-note-text">Your thought</label><textarea id="passage-note-text" rows="5" placeholder="Write beside this passage…">${esc(mark.note || '')}</textarea><div class="passage-note-foot"><span class="passage-note-status" aria-live="polite">Saved in this browser</span><button type="button" class="passage-note-delete" data-delete-mark="${esc(mark.id)}">Delete</button></div></form>`;
 }
 
 function articleBlock(item, block) {
@@ -471,7 +486,7 @@ function articleBlock(item, block) {
   const tag = block.kind === 'heading' ? (block.level <= 2 ? 'h2' : 'h3') : block.kind === 'quote' ? 'blockquote' : block.kind === 'code' ? 'pre' : 'p';
   const typeClass = `body-${block.kind}`;
   const listPrefix = block.kind === 'list-item' ? `<span class="list-prefix" aria-hidden="true">${block.ordered ? `${Number(block.number) || 1}.` : '•'}</span>` : '';
-  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}</div>`;
+  return `<div class="paragraph-wrap ${typeClass}" data-paragraph="${index}">${listPrefix}<${tag} class="article-paragraph">${markedText(item, paragraph, index, block.html)}</${tag}>${notes.map((mark) => `<button class="note-marker" data-edit-note="${esc(mark.id)}" aria-label="Open note ${noteNumber(mark)}">${noteNumber(mark)}</button>`).join('')}${notes.map(passageNote).join('')}</div>`;
 }
 
 function bookReaderView(item) {
@@ -512,7 +527,10 @@ async function mountBookReader(id, token) {
 function readerView() {
   const item = reading();
   if (!item) return libraryView();
-  if (item.status !== 'ready') {
+  if (item.status === 'preparing') {
+    return shell(`<div class="reader-layout reader-pending"><div class="reader-main"><div class="reader-toolbar"><button class="back-button" data-route="library">${icon('back', 17)} Library</button><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="plain-button">Original ${icon('external', 15)}</a></div><article class="paper pending-paper" aria-busy="true" aria-live="polite"><div class="article-overline">${esc(item.source)}</div><h1>Opening your reading.</h1><p class="pending-description">Kornu is preparing the article and saving its images. You can keep reading here when it is ready.</p><div class="pending-lines" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div></article></div></div>`, 'Opening reading', 'Library');
+  }
+  if (item.status !== 'ready' && !(item.status === 'needsReview' && item.snapshotStored)) {
     return shell(`<div class="content-wrap"><div class="reader-back"><button class="back-button" data-route="inbox">${icon('back', 16)} Back to Inbox</button></div><div class="review-screen"><div class="eyebrow">NEEDS REVIEW</div><h1>${esc(item.title)}</h1><p>${esc(item.issue || 'Kornu could not prepare this link.')}</p><div class="review-actions"><button class="primary-button" data-retry="${esc(item.id)}">Try again</button><a class="outline-button" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original ${icon('external', 16)}</a></div></div></div>`, 'Review', 'Inbox');
   }
   if (item.kind === 'book') return bookReaderView(item);
@@ -523,7 +541,7 @@ function readerView() {
   const count = itemMarks.length;
   const articleNote = store.articleNotes[item.id] || '';
   return shell(`<div class="reader-layout"><div class="reader-main"><div class="reader-toolbar"><button class="back-button" data-route="library">${icon('back', 17)} Library</button><div class="reader-toolbar-right"><span class="read-time">${minutes(item)} min read</span>${item.source !== 'Kornu sample' ? `<button class="plain-button recapture-button" data-retry="${esc(item.id)}" title="Capture this article again">${icon('download', 15)}<span>Recapture</span></button>` : ''}<a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer" class="plain-button">Original ${icon('external', 15)}</a><button class="plain-button" data-action="toggle-marks">${icon('mark', 16)} Marks <span class="toolbar-count">${count}</span></button></div></div>
-    <article class="paper" id="reading-paper"><div class="article-overline">${esc(item.source)} <span>·</span> SAVED ${day(item.savedAt).toUpperCase()}</div><h1>${esc(item.title)}</h1>${item.byline ? `<div class="article-byline">By ${esc(item.byline)}</div>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}${item.issue ? `<div class="capture-notice">${esc(item.issue)}</div>` : ''}<div class="article-rule"></div><div class="article-body">${item.blocks ? item.blocks.map((block) => articleBlock(item, block)).join('') : item.paragraphs.map((paragraph, index) => articleParagraph(item, paragraph, index)).join('')}</div><div class="article-end"><span class="end-mark">✳</span><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check', 15)}</button></div></article></div>
+    <article class="paper" id="reading-paper"><div class="article-overline">${esc(item.source)} <span>·</span> SAVED ${day(item.savedAt).toUpperCase()}</div><h1>${esc(item.title)}</h1>${item.byline ? `<div class="article-byline">By ${esc(item.byline)}</div>` : ''}${item.subtitle ? `<p class="article-deck">${esc(item.subtitle)}</p>` : ''}${item.issue ? `<div class="capture-notice" role="status"><strong>This copy may be incomplete.</strong><p>${esc(item.issue)}</p><div class="capture-notice-actions"><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">Open original ${icon('external', 14)}</a><button data-retry="${esc(item.id)}">Retry capture ${icon('arrow', 14)}</button></div></div>` : ''}<div class="article-rule"></div><div class="article-body">${item.blocks ? item.blocks.map((block) => articleBlock(item, block)).join('') : item.paragraphs.map((paragraph, index) => articleParagraph(item, paragraph, index)).join('')}</div><div class="article-end"><span class="end-mark">✳</span><p>You reached the end of this reading.</p><button class="text-link" data-action="finish">Mark as finished ${icon('check', 15)}</button></div></article></div>
     <aside class="reader-aside ${showReaderMarks ? '' : 'reader-aside-hidden'}"><div class="aside-inner"><div class="aside-heading"><span class="overline">THIS READING</span><button class="aside-close" data-action="toggle-marks" aria-label="Close marks">${icon('close', 16)}</button></div><h2>Room for thought.</h2><p class="aside-subtitle">Select a passage to highlight, underline, or leave a note.</p><div class="aside-divider"></div><div class="aside-section-heading"><strong>Your marks</strong><span>${count}</span></div>
       ${itemMarks.length ? itemMarks.map((mark) => `<button class="aside-mark" data-jump="${esc(mark.id)}"><span class="aside-mark-type">${mark.kind === 'note' ? `NOTE ${noteNumber(mark)}` : esc(markNames[mark.kind]).toUpperCase()}</span><span>“${esc(mark.quote)}”</span>${mark.note ? `<em>${esc(mark.note)}</em>` : ''}</button>`).join('') : '<div class="aside-empty">Your first mark will appear here.</div>'}
       <div class="aside-divider"></div><button class="article-note-button" data-action="article-note"><span class="overline">READING NOTE</span><span>${articleNote ? esc(articleNote) : 'Why did you save this? Add a thought.'}</span>${icon('arrow', 16)}</button>
@@ -547,7 +565,13 @@ function positionMarkers() {
     if (found) {
       const range = document.createRange(); range.setStart(found.node, found.offset); range.setEnd(found.node, Math.min(found.node.length, found.offset + 1));
       const rect = range.getBoundingClientRect();
-      button.style.top = `${Math.max(2, rect.top - wrap.getBoundingClientRect().top + rect.height / 2 - 12)}px`;
+      const lineTop = Math.max(2, rect.top - wrap.getBoundingClientRect().top);
+      button.style.top = `${lineTop + rect.height / 2 - 12}px`;
+      const note = wrap.querySelector('.passage-note');
+      if (note) {
+        if (innerWidth > 1350 && !showReaderMarks) note.style.top = `${lineTop}px`;
+        else note.style.removeProperty('top');
+      }
     }
   }
 }
@@ -572,6 +596,7 @@ async function hydrateReading(id) {
     }));
   } catch (error) {
     item.status = 'needsReview';
+    item.snapshotStored = false;
     item.issue = error.message || 'The saved copy could not be opened.';
     save();
   } finally {
@@ -586,7 +611,7 @@ function render() {
   const sameReader = view === 'reader' && lastRenderedReader === readerID && Boolean($('#reading-paper'));
   const previousScroll = sameReader ? window.scrollY : null;
   const item = reading();
-  if (view === 'reader' && item?.status === 'ready' && item.snapshotStored && !item.blocks && !loadingSnapshots.has(item.id)) hydrateReading(item.id);
+  if (view === 'reader' && ['ready', 'needsReview'].includes(item?.status) && item.snapshotStored && !item.blocks && !loadingSnapshots.has(item.id)) hydrateReading(item.id);
   if (view === 'reader') $('#app').innerHTML = readerView();
   else if (view === 'inbox') $('#app').innerHTML = inboxView();
   else if (view === 'marks') $('#app').innerHTML = marksView();
@@ -631,8 +656,10 @@ function addModal() {
   showModal(`<div class="modal-overline">ADD TO KORNU</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>Bring a reading in.</h2><p>Save an article link or open a book you already have.</p><form id="add-form"><label for="article-url">Article URL</label><input id="article-url" type="url" placeholder="https://example.com/article" required autofocus><div class="modal-actions"><button class="primary-button" type="submit">Save link ${icon('arrow', 16)}</button></div></form><div class="add-divider"><span>OR ADD A BOOK</span></div><label class="book-file-picker" for="book-file">${icon('book', 23)}<span><strong>Choose a book file</strong><small>EPUB, AZW3, MOBI, FB2, or CBZ · up to 50 MB</small></span>${icon('arrow', 16)}</label><input id="book-file" class="book-file-input" type="file" accept=".epub,.azw,.azw3,.mobi,.fb2,.fbz,.cbz"><div class="modal-footnote">Books stay in this browser. When you sign in, Kornu can save them privately to your profile. Protected books may not open.</div>`);
 }
 
-function noteModal(mark) {
-  showModal(`<div class="modal-overline">PASSAGE NOTE ${noteNumber(mark)}</div><button class="modal-close" data-action="close-modal" aria-label="Close">${icon('close')}</button><h2>A thought on this line.</h2><blockquote>“${esc(mark.quote)}”</blockquote><form id="note-form" data-id="${esc(mark.id)}"><label for="note-text">Your note</label><textarea id="note-text" rows="6" placeholder="Write what this passage brought to mind…">${esc(mark.note || '')}</textarea><div class="modal-actions"><button type="button" class="danger-link" data-delete-mark="${esc(mark.id)}">Delete note</button><button class="primary-button" type="submit">Save thought ${icon('check', 16)}</button></div></form>`);
+function openPassageNote(mark) {
+  openNoteID = mark.id;
+  render();
+  requestAnimationFrame(() => $('#passage-note-text')?.focus({ preventScroll: true }));
 }
 
 function articleNoteModal() {
@@ -666,9 +693,9 @@ function inspectSelection() {
 function addMark(kind) {
   if (!selection || !reading()) return;
   const mark = { id: uid(), readingID: readerID, kind, ...selection, note: '', createdAt: new Date().toISOString() };
-  store.marks.push(mark); save(readerID); hideSelection(); render();
-  if (kind === 'note') noteModal(mark);
-  else notify(`${markNames[kind]} saved.`);
+  store.marks.push(mark); save(readerID); hideSelection();
+  if (kind === 'note') openPassageNote(mark);
+  else { render(); notify(`${markNames[kind]} saved.`); }
 }
 
 async function importLink(url, existingID = null) {
@@ -681,7 +708,7 @@ async function importLink(url, existingID = null) {
     item = { id: uid(), title: 'New reading', source: new URL(url).hostname.replace(/^www\./, ''), subtitle: '', url, status: 'preparing', issue: '', savedAt: new Date().toISOString(), paragraphs: [], images: [] };
     store.readings.unshift(item);
   }
-  item.status = 'preparing'; item.issue = ''; save(item.id); render(); notify('Preparing your reading…');
+  item.status = 'preparing'; item.issue = ''; save(item.id); route('reader', item.id);
   try {
     const response = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
     const data = await response.json();
@@ -804,7 +831,7 @@ async function preloadCovers() {
 }
 
 document.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
+  const target = event.target.closest('[data-route],[data-open],[data-action],[data-filter],[data-mark-kind],[data-edit-note],[data-close-note],[data-delete-mark],[data-jump],[data-retry],[data-book-href]');
   if (!target) {
     if (event.target.classList.contains('modal-backdrop')) closeModal();
     return;
@@ -814,10 +841,11 @@ document.addEventListener('click', (event) => {
   if (target.dataset.bookHref) { activeBookView?.goTo(target.dataset.bookHref); $('#book-toc').hidden = true; return; }
   if (target.dataset.filter) { filter = target.dataset.filter; render(); return; }
   if (target.dataset.markKind) { addMark(target.dataset.markKind); return; }
-  if (target.dataset.editNote) { const mark = store.marks.find((entry) => entry.id === target.dataset.editNote); if (mark) noteModal(mark); return; }
-  if (target.dataset.deleteMark) { const mark = store.marks.find((entry) => entry.id === target.dataset.deleteMark); store.marks = store.marks.filter((entry) => entry.id !== target.dataset.deleteMark); save(mark?.readingID); closeModal(); render(); notify('Note removed.'); return; }
+  if (target.dataset.editNote) { const mark = store.marks.find((entry) => entry.id === target.dataset.editNote); if (mark) openPassageNote(mark); return; }
+  if (target.hasAttribute('data-close-note')) { openNoteID = null; render(); return; }
+  if (target.dataset.deleteMark) { const mark = store.marks.find((entry) => entry.id === target.dataset.deleteMark); store.marks = store.marks.filter((entry) => entry.id !== target.dataset.deleteMark); openNoteID = null; save(mark?.readingID); closeModal(); render(); notify('Note removed.'); return; }
   if (target.dataset.jump) { jumpTo(target.dataset.jump); return; }
-  if (target.dataset.retry) { const item = store.readings.find((entry) => entry.id === target.dataset.retry); if (item) { route('inbox'); importLink(item.url, item.id); } return; }
+  if (target.dataset.retry) { const item = store.readings.find((entry) => entry.id === target.dataset.retry); if (item) importLink(item.url, item.id); return; }
   const action = target.dataset.action;
   if (action === 'add') addModal();
   else if (action === 'account') accountModal();
@@ -839,17 +867,19 @@ document.addEventListener('submit', (event) => {
   event.preventDefault();
   if (event.target.id === 'add-form') {
     const url = $('#article-url').value.trim();
-    if (store.readings.some((item) => item.url === url && !item.id.startsWith('sample-'))) { closeModal(); notify('This link is already in your library.'); return; }
-    closeModal(); route('inbox'); importLink(url);
-  } else if (event.target.id === 'note-form') {
-    const mark = store.marks.find((entry) => entry.id === event.target.dataset.id);
-    if (mark) { mark.note = $('#note-text').value.trim(); save(mark.readingID); closeModal(); render(); notify('Thought saved.'); }
+    const existing = store.readings.find((item) => item.url === url && !item.id.startsWith('sample-'));
+    if (existing) { closeModal(); route('reader', existing.id); return; }
+    closeModal(); importLink(url);
   } else if (event.target.id === 'article-note-form') {
     store.articleNotes[readerID] = $('#article-note-text').value.trim(); save(readerID); closeModal(); render(); notify('Reading note saved.');
   }
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.id === 'passage-note-text') {
+    const mark = store.marks.find((entry) => entry.id === event.target.closest('[data-note-id]')?.dataset.noteId);
+    if (mark) { mark.note = event.target.value; save(mark.readingID); $('.passage-note-status').textContent = account ? 'Saved here; syncing if connected' : 'Saved in this browser'; }
+  }
   if (event.target.id === 'library-search') {
     search = event.target.value;
     const caret = event.target.selectionStart;
@@ -864,10 +894,12 @@ document.addEventListener('change', (event) => {
 document.addEventListener('mouseup', () => setTimeout(inspectSelection, 0));
 document.addEventListener('touchend', () => setTimeout(inspectSelection, 180), { passive: true });
 document.addEventListener('keyup', (event) => {
-  if (event.key === 'Escape') { closeModal(); hideSelection(); return; }
+  if (event.key === 'Escape') { closeModal(); hideSelection(); if (openNoteID) { openNoteID = null; render(); } return; }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Shift') setTimeout(inspectSelection, 0);
 });
 document.addEventListener('keydown', (event) => {
+  if (event.target.id === 'passage-note-text' && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); openNoteID = null; render(); return; }
+  if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !event.metaKey && !event.ctrlKey && event.key.toLowerCase() === 'n' && selection) { event.preventDefault(); addMark('note'); return; }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (view === 'reader') route('library'); requestAnimationFrame(() => $('#library-search')?.focus()); }
   if (activeBookView && !$('#modal-root').children.length && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
     if (event.key === 'ArrowLeft') { event.preventDefault(); activeBookView.goLeft(); }
@@ -889,6 +921,7 @@ window.addEventListener('hashchange', () => {
   view = ['inbox', 'library', 'marks', 'reader'].includes(parts[1]) ? parts[1] : 'library';
   readerID = view === 'reader' ? parts[2] : null;
   selection = null; $('#selection-menu').hidden = true;
+  openNoteID = null;
   window.scrollTo({ top: 0, behavior: 'instant' }); render();
 });
 
